@@ -91,3 +91,5 @@ dialog::backdrop{background:#000b}
 .log ul{margin:6px 0 0;padding-left:20px;font-size:15px}
 @media(max-width:860px){.side-foot #me{display:none}}
 @media print{aside,.noprint,.demo,.filters,#toast{display:none!important}#app{display:block}#app>main{padding:0;max-width:none}body{background:#fff}}
+.quote{white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto;padding:12px 14px;background:#fff;border-left:4px solid var(--r)}
+progress{width:100%;height:10px;accent-color:var(--r)}

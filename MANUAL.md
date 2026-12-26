@@ -97,7 +97,14 @@ Puedes filtrar por quienes cumplen años hoy, este mes, aceptan promociones o to
 2. Elige una plantilla y ajusta el mensaje.
 3. Pulsa **Enviar WhatsApp** en cada cliente. Se abre el chat con el texto escrito; falta pulsar enviar.
 
-- Los mensajes van de uno en uno; no hay envío masivo.
+**Enviar a muchos clientes seguidos:**
+
+1. Elige el filtro (por ejemplo, «Aceptan promociones»), la plantilla y revisa el mensaje.
+2. Pulsa **Enviar en cadena** y luego **Empezar**.
+3. Pulsa **Abrir WhatsApp**, envía el mensaje y vuelve al panel: ya estará listo el siguiente cliente. También puedes saltar a alguien, volver al anterior o terminar.
+
+- Si lo dejas a medias, al volver con **el mismo mensaje** continúa con quienes faltan. Lo recuerda 30 días y solo en ese navegador.
+- «Abierto ✓» indica que se abrió el chat; el panel no puede saber si pulsaste enviar.
 - Solo se puede escribir desde el panel a quienes aceptaron promociones.
 - El saludo de cumpleaños menciona un regalo. Asegúrate de tener visible una publicación de tipo *Regalo de cumpleaños*.
 

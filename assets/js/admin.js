@@ -121,28 +121,91 @@
   });
 
   // ---------- Clientes ----------
+  // Recuerda en este navegador, durante 30 días, a quién se le abrió cada mensaje. Solo guarda ids, no datos personales.
+  const SENT = "cuares_sent";
+  const sentAll = () => {
+    const out = {}, min = Date.now() - 30 * 864e5;
+    try { for (const [m, ids] of Object.entries(JSON.parse(localStorage.getItem(SENT)) || {})) { const live = Object.entries(ids).filter(x => x[1] > min); if (live.length) out[m] = Object.fromEntries(live); } } catch { /* se empieza de nuevo */ }
+    return out;
+  };
+  const sentTo = msg => sentAll()[msg.trim()] || {};
+  const markSent = (msg, id, on = true) => {
+    const all = sentAll(), ids = all[msg.trim()] ||= {};
+    if (on) ids[id] = Date.now(); else delete ids[id];
+    try { localStorage.setItem(SENT, JSON.stringify(all)); } catch { /* solo se pierde el recordatorio */ }
+  };
+  const openChat = (c, msg) => { // reutiliza una sola pestaña de WhatsApp
+    const w = window.open(wa(S, c.phone, msg), "cuares_wa");
+    if (!w) { toast("El navegador bloqueó la ventana. Permite las ventanas emergentes de esta página."); return false; }
+    try { w.opener = null; } catch { /* ya es de otro sitio */ }
+    markSent(msg, c.id); return true;
+  };
+
+  function chain(targets, msg, group) {
+    const done = sentTo(msg), again = targets.filter(c => done[c.id]).length;
+    let queue = [], n = 0, opened = 0, hist = [];
+    const quote = `<p class="quote">${esc(msg)}</p>`;
+    const start = () => {
+      modal("Enviar en cadena", `<form id="ch"><p><b>${targets.length}</b> ${targets.length === 1 ? "cliente acepta" : "clientes aceptan"} promociones en «${esc(group)}». Recibirán este mensaje:</p>${quote}
+        ${again ? `<label class="chk"><input type="checkbox" name="again">Incluir también a los ${again} que ya abriste con este mensaje</label>` : ""}
+        <p>Se abre un chat a la vez. En cada uno pulsa enviar en WhatsApp y vuelve aquí para seguir.</p><p class="err" role="alert"></p>
+        <div class="two"><button class="btn">Empezar</button><button class="btn line" type="button" id="ch-x">Cancelar</button></div></form>`);
+      $("ch-x").onclick = () => dlg.close();
+      $("ch").onsubmit = e => {
+        e.preventDefault();
+        queue = targets.filter(c => e.target.elements.again?.checked || !done[c.id]);
+        if (!queue.length) return void (e.target.querySelector(".err").textContent = "Ya abriste el chat de todos con este mensaje. Marca la casilla para repetirlo.");
+        step();
+      };
+    };
+    const step = () => {
+      const c = queue[n];
+      if (!c) {
+        modal("Terminaste", `<form><p>Abriste <b>${opened}</b> de ${queue.length} chats.</p><div class="two"><button class="btn" type="button" id="ch-x">Listo</button>${hist.length ? `<button class="btn line" type="button" id="ch-back">Volver al anterior</button>` : ""}</div></form>`);
+      } else {
+        modal(`Cliente ${n + 1} de ${queue.length}`, `<form id="ch"><progress max="${queue.length}" value="${n}" aria-label="Avance"></progress><h3>${esc(c.phone)}</h3>${quote}
+          <div class="two"><button class="btn">Abrir WhatsApp</button><button class="btn line" type="button" id="ch-skip">Saltar</button></div>
+          <div class="two">${hist.length ? `<button class="btn line" type="button" id="ch-back">Volver al anterior</button>` : ""}<button class="btn line" type="button" id="ch-x">Terminar</button></div></form>`);
+        const next = did => { hist.push(did); if (did) opened++; n++; step(); };
+        $("ch").onsubmit = e => { e.preventDefault(); if (openChat(c, msg)) next(true); };
+        $("ch-skip").onclick = () => next(false);
+        $("ch").querySelector(".btn").focus();
+      }
+      $("ch-x").onclick = () => dlg.close();
+      if ($("ch-back")) $("ch-back").onclick = () => { n--; if (hist.pop()) { opened--; markSent(msg, queue[n].id, false); } step(); };
+    };
+    start();
+  }
+
   function customers() {
     const posts = rows.filter(p => p.active);
     $("view").innerHTML = `<div class="filters"><label>Mostrar<select id="who"><option value="today">Cumplen años hoy</option><option value="month">Cumplen años este mes</option><option value="promos">Aceptan promociones</option><option value="all">Todos</option></select></label>
       <label>Buscar por celular o DNI<input id="q" inputmode="numeric"></label></div>
       <label>Plantilla del mensaje<select id="tpl"><option value="">Saludo de cumpleaños</option>${posts.map((p, i) => `<option value="${i}">${esc(KINDS[p.kind])}: ${esc(p.title)}</option>`).join("")}</select></label>
       <label style="display:block;margin-top:14px">Mensaje<textarea id="msg"></textarea><small>Al pulsar «Enviar» se abre WhatsApp con este mensaje escrito. Solo puedes escribir a quienes aceptaron promociones.</small></label>
+      <button class="btn" type="button" id="chain" style="margin-top:14px"></button>
       <p id="count" style="margin:18px 0 4px;font-weight:700"></p><div id="people"></div>`;
     const tpl = () => {
       const p = posts[$("tpl").value];
       $("msg").value = $("tpl").value === "" ? `¡Feliz cumpleaños! Te saluda ${S.name}. Entra hoy a tu cuenta en nuestra web para ver tu regalo.` : `Hola, te saluda ${S.name}.\n\n*${p.title}*\n${p.description}`;
     };
+    let ready = [];
     const draw = () => {
       const w = $("who").value, q = digits($("q").value), mm = DB.now().date.slice(5, 7);
       const L = people.filter(c => (w === "all" || (w === "promos" && c.promos) || (w === "month" && c.birth_date.slice(5, 7) === mm) || (w === "today" && DB.isBirthday(c.birth_date.slice(5)))) && (c.phone.includes(q) || c.dni.includes(q)));
+      ready = L.filter(c => c.promos);
+      const msg = $("msg").value, sent = sentTo(msg);
+      $("chain").textContent = `Enviar en cadena (${ready.length})`; $("chain").disabled = !ready.length || !msg.trim();
       $("count").textContent = `${L.length} de ${people.length} clientes${L.length > 200 ? " (se muestran 200; usa el buscador)" : ""}`;
       $("people").innerHTML = L.slice(0, 200).map(c => `<div class="rowi noimg"><div><h3>${esc(c.phone)}</h3><p>DNI ${esc(c.dni)} · nació el ${esc(dmy(c.birth_date))} · ${c.promos ? "acepta promociones" : "no acepta promociones"}</p></div>
-        <div class="acts"><button type="button" data-send="${esc(c.id)}" ${c.promos ? "" : "disabled"}>Enviar WhatsApp</button><button type="button" class="del" data-drop="${esc(c.id)}">Eliminar</button></div></div>`).join("") || "<p>No hay clientes en este filtro.</p>";
+        <div class="acts"><button type="button" data-send="${esc(c.id)}" ${c.promos ? "" : "disabled"}>${sent[c.id] ? "Abierto ✓" : "Enviar WhatsApp"}</button><button type="button" class="del" data-drop="${esc(c.id)}">Eliminar</button></div></div>`).join("") || "<p>No hay clientes en este filtro.</p>";
     };
-    $("tpl").onchange = tpl; $("who").onchange = draw; $("q").oninput = draw; tpl(); draw();
+    $("tpl").onchange = () => { tpl(); draw(); }; $("who").onchange = $("q").oninput = $("msg").oninput = draw; tpl(); draw();
+    $("chain").onclick = () => chain(ready, $("msg").value, $("who").selectedOptions[0].textContent + ($("q").value ? `, búsqueda ${$("q").value}` : ""));
+    dlg.onclose = () => { if ($("chain")) draw(); };
     $("people").onclick = e => {
       const s = e.target.closest("[data-send]"), d = e.target.closest("[data-drop]");
-      if (s) { window.open(wa(S, people.find(c => c.id === s.dataset.send).phone, $("msg").value), "_blank", "noopener"); s.textContent = "Abierto ✓"; }
+      if (s && openChat(people.find(c => c.id === s.dataset.send), $("msg").value)) s.textContent = "Abierto ✓";
       if (d) { const c = people.find(x => x.id === d.dataset.drop); confirmDelete(`la cuenta ${c.phone}`, () => A.remove("customers", c.id)); }
     };
   }
