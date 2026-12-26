@@ -51,7 +51,7 @@
   const preview = root => root.addEventListener("change", e => {
     if (e.target.type !== "file" || !e.target.files[0]) return;
     const i = root.querySelector(`[data-prev="${e.target.name}"]`);
-    i.src = URL.createObjectURL(e.target.files[0]); i.hidden = false; i.nextElementSibling?.remove();
+    i.src = URL.createObjectURL(e.target.files[0]); i.hidden = false; i.parentElement.querySelector(".none")?.remove();
   });
 
   function edit(row) {
