@@ -21,6 +21,7 @@ small{display:block;font-size:14px;font-weight:500;margin-top:4px;color:#5a5147}
 .btn.line{background:none;color:inherit;border-color:#14110f}
 .btn.line:hover{background:#14110f;color:#fff}
 .btn:disabled{opacity:.55;cursor:default}
+#login [hidden]{display:none}#login #mfa-qr{background:#fff;margin:14px auto;width:200px;padding:8px}#mfa-secret{overflow-wrap:anywhere;font-weight:700}#f-mfa .btn{margin-top:10px}
 .err{color:var(--r2);font-weight:600}.err:empty{display:none}
 #app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100dvh}
 aside{background:var(--k);color:var(--w);padding:22px 16px;display:flex;flex-direction:column;gap:22px;position:sticky;top:0;height:100dvh}

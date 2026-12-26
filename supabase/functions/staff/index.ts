@@ -30,6 +30,10 @@ Deno.serve(async (req: Request) => {
     if (adminError) throw adminError;
     if (!admin) return reply(403, "Solo un administrador puede gestionar colaboradores.");
 
+    // El token ya se validó arriba; aquí solo se lee si entró con verificación en dos pasos
+    const claims = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    if (claims.aal !== "aal2") return reply(403, "Falta la verificación en dos pasos. Cierra sesión y entra de nuevo.");
+
     // 2. Datos recibidos
     const body = await req.json().catch(() => null);
     if (!body || typeof body !== "object") return reply(400, "Solicitud no válida.");

@@ -75,6 +75,7 @@
     const date = `${p.year}-${p.month}-${p.day}`;
     return { date, time: `${p.hour}:${p.minute}`, day: new Date(date + "T12:00:00Z").getUTCDay() };
   };
+  const isAdult = birth => { const d = now().date; return birth <= `${d.slice(0, 4) - 18}${d.slice(4)}`; };
   const isBirthday = (md, date = now().date) => {
     const y = +date.slice(0, 4), leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
     return md === date.slice(5) || (md === "02-29" && !leap && date.slice(5) === "02-28");
@@ -121,6 +122,7 @@
   }
 
   // ---------- Modo demo ----------
+  const DEMO_CODE = "123456";
   function demoApi() {
     const KEY = "cuares_demo";
     const read = () => {
@@ -153,21 +155,22 @@
         return out;
       },
       onChange(cb) { addEventListener("storage", e => { if (e.key === KEY) cb(); }); },
-      async register(c) {
-        const d = read();
-        if (d.customers.some(x => x.dni === c.dni || x.phone === c.phone)) throw new Error("Ya hay una cuenta con esos datos. Prueba a iniciar sesión.");
-        const row = { id: uid(), dni: c.dni, phone: c.phone, birth_date: c.birth, promos: c.promos, created_at: new Date().toISOString() };
-        d.customers.push(row); write(d); store.set(TOKEN, row.id);
+      async sendCode() {},
+      async checkCode(phone, code) {
+        if (code !== DEMO_CODE) throw new Error("El código no es correcto.");
+        const c = read().customers.find(x => x.phone === phone);
+        if (!c) return phone; // celular confirmado, falta completar el registro
+        store.set(TOKEN, c.id); return null;
       },
-      async login(phone, dni) {
-        const c = read().customers.find(x => x.phone === phone && x.dni === dni);
-        if (!c) throw new Error("El celular o el DNI no coinciden.");
-        store.set(TOKEN, c.id);
+      async register(proof, c) {
+        if (!isAdult(c.birth)) throw new Error("Las cuentas son solo para mayores de 18 años.");
+        const d = read(), row = { id: uid(), name: c.name, phone: proof, birth_date: c.birth, promos: c.promos, created_at: new Date().toISOString() };
+        d.customers.push(row); write(d); store.set(TOKEN, row.id);
       },
       async me() {
         const c = mine(); if (!c) return null;
         const md = c.birth_date.slice(5), birthday = isBirthday(md);
-        return { phone_end: c.phone.slice(-3), birth_md: md, promos: c.promos, birthday,
+        return { name: c.name || "", phone_end: c.phone.slice(-3), birth_md: md, promos: c.promos, birthday,
           offers: birthday ? read().posts.filter(p => p.kind === "cumple" && p.active && inDates(p)).sort(bySort) : [] };
       },
       async setPromos(v) { const d = read(), c = d.customers.find(x => x.id === store.get(TOKEN)); if (c) { c.promos = v; write(d); } },
@@ -222,10 +225,12 @@
       if (error) { console.error(error); throw new Error("No se pudo completar la acción. Revisa tu conexión e inténtalo de nuevo."); }
       return data;
     };
-    const account = async (fn, args) => {
-      const r = await run(sb.rpc(fn, args));
-      if (!r.ok) throw new Error(r.error);
-      store.set(TOKEN, r.token);
+    const invoke = async (fn, body) => { // funciones del servidor: devuelven su propio mensaje de error
+      const { data, error } = await sb.functions.invoke(fn, { body });
+      if (!error) return data;
+      console.error(error);
+      const info = await error.context?.json?.().catch(() => null);
+      throw new Error(info?.error || "No se pudo completar la acción. Inténtalo de nuevo.");
     };
     const all = async (t, publicOnly) => {
       let q = sb.from(t).select("*");
@@ -238,7 +243,15 @@
       const { data } = await sb.auth.getSession();
       if (!data.session) return null;
       const role = await run(sb.rpc("my_role"));
-      return role ? { email: data.session.user.email, role } : null;
+      if (!role) return null;
+      // El administrador necesita además el código de su aplicación (aal2); la base también lo exige
+      let mfa = false;
+      if (role === "admin") {
+        const { data: level, error } = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+        if (error) throw new Error("No se pudo comprobar la verificación en dos pasos.");
+        mfa = level.currentLevel !== "aal2";
+      }
+      return { email: data.session.user.email, role, mfa };
     };
     const paged = async query => { // Supabase entrega 1000 filas por consulta
       const out = [];
@@ -258,8 +271,17 @@
         sb.channel("site").on("postgres_changes", { event: "UPDATE", schema: "public", table: "site_version" }, soon).subscribe();
         document.addEventListener("visibilitychange", () => { if (!document.hidden) soon(); });
       },
-      register: c => account("customer_register", { p_dni: c.dni, p_phone: c.phone, p_birth: c.birth, p_consent: c.consent, p_promos: c.promos }),
-      login: (phone, dni) => account("customer_login", { p_phone: phone, p_dni: dni }),
+      sendCode: (phone, channel) => invoke("cliente", { action: "send", phone, channel }),
+      async checkCode(phone, code) { // devuelve null si ya entró, o el comprobante para registrarse
+        const r = await invoke("cliente", { action: "check", phone, code });
+        if (r.token) store.set(TOKEN, r.token);
+        return r.proof || null;
+      },
+      async register(proof, c) {
+        const r = await run(sb.rpc("customer_create", { p_proof: proof, p_name: c.name, p_birth: c.birth, p_consent: c.consent, p_promos: c.promos, p_policy: c.policy }));
+        if (!r.ok) throw new Error(r.error);
+        store.set(TOKEN, r.token);
+      },
       async me() {
         const t = store.get(TOKEN); if (!t) return null;
         const c = await run(sb.rpc("customer_me", { p_token: t }));
@@ -279,6 +301,20 @@
           if (!await session()) { await sb.auth.signOut(); throw new Error("Esta cuenta no tiene acceso al panel o está desactivada."); }
         },
         signOut: () => sb.auth.signOut(),
+        // Primera vez: devuelve el QR para la aplicación de códigos. Después, solo el id.
+        async mfaStart() {
+          const { data, error } = await sb.auth.mfa.listFactors();
+          if (error) throw new Error("No se pudo cargar la verificación en dos pasos.");
+          if (data.totp.length) return { id: data.totp[0].id };
+          for (const f of data.all) if (f.status !== "verified") await sb.auth.mfa.unenroll({ factorId: f.id });
+          const { data: n, error: e2 } = await sb.auth.mfa.enroll({ factorType: "totp", friendlyName: "Panel Cuares", issuer: "Panel Cuares" });
+          if (e2) { console.error(e2); throw new Error("No se pudo activar la verificación en dos pasos."); }
+          return { id: n.id, qr: n.totp.qr_code, secret: n.totp.secret };
+        },
+        async mfaVerify(factorId, code) {
+          const { error } = await sb.auth.mfa.challengeAndVerify({ factorId, code });
+          if (error) throw new Error("El código no es correcto o ya cambió. Prueba con el nuevo.");
+        },
         list: t => all(t, false),
         save: (t, { id, created_at, ...row }) => run(id ? sb.from(t).update(row).eq("id", id).select("id").single() : sb.from(t).insert(row)),
         remove: (t, id) => run(sb.from(t).delete().eq("id", id)),
@@ -294,15 +330,9 @@
           const i = (url || "").indexOf("/object/public/media/");
           if (i > 0) await sb.storage.from("media").remove([url.slice(i + 21)]);
         },
-        customers: () => paged(() => sb.from("customers").select("*").order("created_at", { ascending: false }).order("id")),
+        customers: () => run(sb.rpc("customers_list")), // queda anotado en la auditoría
         collaborators: () => run(sb.from("collaborators").select("user_id,name,email,active").order("name")),
-        async staff(action, p) {
-          const { error } = await sb.functions.invoke("staff", { body: { action, ...p } });
-          if (!error) return;
-          console.error(error);
-          const info = await error.context?.json?.().catch(() => null);
-          throw new Error(info?.error || "No se pudo completar la acción. Inténtalo de nuevo.");
-        },
+        staff: (action, p) => invoke("staff", { action, ...p }),
         audit: (from, to) => paged(() => sb.from("audit_log").select("*").gte("day", from).lte("day", to).order("id", { ascending: false }))
       }
     };
@@ -317,6 +347,6 @@
   const money = (n, cur) => n == null || n === "" ? "Consultar" : `${cur} ${Number(n).toFixed(2).replace(/\.00$/, "")}`;
   const digits = v => String(v || "").replace(/\D/g, "");
   const wa = (s, phone, text) => `https://wa.me/${digits(s.country_code)}${digits(phone)}?text=${encodeURIComponent(text)}`;
-  window.DB = { demo, now, isBirthday, ...api };
+  window.DB = { demo, demoCode: DEMO_CODE, now, isAdult, isBirthday, ...api };
   window.UI = { esc, safeImg, money, digits, wa };
 })();

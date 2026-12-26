@@ -18,7 +18,9 @@ Pendiente antes de dar la dirección a los clientes:
 - [ ] Poner la dirección y las redes sociales.
 - [ ] Revisar los horarios. El domingo figura abierto de 10:00 a 14:00.
 - [ ] Reemplazar los servicios, productos, barberos, publicaciones y fotos de ejemplo por los reales. Los de ejemplo están visibles.
-- [ ] Publicar una política de privacidad, porque se guardan DNI, celular y fecha de nacimiento.
+- [ ] Activar el envío de códigos ([sección 17](#17-códigos-de-acceso-para-clientes)). Sin él, los clientes no pueden entrar ni registrarse.
+- [ ] Completar los datos marcados en amarillo en `privacidad.html` y quitar su aviso de demostración.
+- [ ] En Supabase, desactivar el registro de usuarios nuevos ([sección 12](#12-administradores)).
 
 ---
 
@@ -31,7 +33,7 @@ Pendiente antes de dar la dirección a los clientes:
 | **Reservar cita** | Elige servicio, barbero, día y hora. Se abre WhatsApp con el mensaje escrito y el cliente lo envía. |
 | **Comprar** | Añade productos a «Pedido» y pulsa «Pedir por WhatsApp». |
 | **Consultar** | Usa el botón verde de WhatsApp o el botón de cada publicación. |
-| **Crear cuenta** | Se registra con celular, DNI y fecha de nacimiento. Después entra con celular y DNI. |
+| **Crear cuenta** | Escribe su celular y el código que recibe. La primera vez añade su nombre y fecha de nacimiento. Solo mayores de 18 años. No se pide DNI. |
 | **Ver su regalo** | Si entra a su cuenta el día de su cumpleaños, ve las ofertas especiales. |
 
 Ten en cuenta:
@@ -45,7 +47,8 @@ Ten en cuenta:
 
 1. Abre `admin.html` (la dirección está al inicio de este manual).
 2. Escribe tu correo y contraseña. En modo demo no se piden.
-3. Al terminar en un equipo compartido, pulsa **Cerrar sesión**.
+3. Si eres administrador, escribe el código de 6 dígitos de tu aplicación (Google Authenticator o similar). La primera vez se muestra un QR para vincularla.
+4. Al terminar en un equipo compartido, pulsa **Cerrar sesión**.
 
 Si arriba aparece el aviso «Modo demo», tus cambios no se están publicando.
 
@@ -89,7 +92,7 @@ Los cambios se publican al instante. Si dudas entre eliminar y ocultar, oculta. 
 
 ## 4. Clientes
 
-Puedes filtrar por quienes cumplen años hoy, este mes, aceptan promociones o todos, y buscar por celular o DNI.
+Puedes filtrar por quienes cumplen años hoy, este mes, aceptan promociones o todos, y buscar por nombre o celular. Cada consulta queda anotada en la Auditoría.
 
 **Enviar un saludo o una promoción:**
 
@@ -108,7 +111,7 @@ Puedes filtrar por quienes cumplen años hoy, este mes, aceptan promociones o to
 - Solo se puede escribir desde el panel a quienes aceptaron promociones.
 - El saludo de cumpleaños menciona un regalo. Asegúrate de tener visible una publicación de tipo *Regalo de cumpleaños*.
 
-**Si un cliente se equivocó en sus datos**, elimina su cuenta y pídele que se registre otra vez. Si pide que borres sus datos, usa **Eliminar**.
+**Si un cliente se equivocó en sus datos**, elimina su cuenta y pídele que se registre otra vez. Si pide que borres sus datos, usa **Eliminar**. Las cuentas que pasan 24 meses sin entrar se borran solas.
 
 ## 5. Configuración
 
@@ -136,7 +139,7 @@ Muestra quién creó, modificó o eliminó algo, cuándo, y el valor anterior y 
 
 - Registra cambios desde el 26 de diciembre de 2026.
 - Nadie puede editarla ni borrarla desde el panel.
-- No registra entradas al panel ni registros de clientes. Al eliminar un cliente solo guarda los 3 últimos números de su celular.
+- Anota cada vez que un administrador consulta la lista de clientes. No registra entradas al panel ni registros de clientes. Al eliminar un cliente solo guarda los 3 últimos números de su celular.
 
 ## 6. Rutina recomendada
 
@@ -153,11 +156,11 @@ Muestra quién creó, modificó o eliminó algo, cuándo, y el valor anterior y 
 | Cambié algo y los clientes no lo ven | Mira si el panel dice «Modo demo». Si no, revisa que esté «Visible» y dentro de sus fechas, y recarga la página. |
 | «La barbería aún no configuró su número de WhatsApp» | Complétalo en Configuración. |
 | Un barbero no sale al reservar | Está «No disponible» u oculto. |
-| Un cliente ve «Demasiados intentos» | Debe esperar 15 minutos. |
-| Un cliente no puede entrar | Búscalo en Clientes y compara su celular y DNI. |
-| «Ya hay una cuenta con esos datos» | El celular o el DNI ya está registrado. Búscalo en Clientes. |
+| Un cliente ve «Demasiados intentos» | Debe esperar 15 minutos. Se permiten 5 códigos por conexión y 3 por celular en ese tiempo; quienes usan el mismo wifi comparten el límite. |
+| Un cliente no puede entrar | Búscalo en Clientes y compara su celular. Si no recibe el código, avisa a mantenimiento. |
 | «El modo demo se quedó sin espacio» | El navegador no admite más fotos. Se resuelve al conectar la base real. |
 | «No se pudo cargar la información» | Revisa internet. Si continúa, avisa a la persona de mantenimiento: la base puede estar pausada. |
+| Perdí el celular con la aplicación de códigos | Pide ayuda a mantenimiento ([sección 12](#12-administradores)). |
 | Olvidé la contraseña del panel | El panel no permite recuperarla. Pide ayuda a mantenimiento ([sección 12](#12-administradores)). |
 
 ---
@@ -178,6 +181,8 @@ Es una web estática en HTML, CSS y JavaScript, sin compilación ni dependencias
 | `assets/img/` | Logo, icono e imágenes de ejemplo |
 | `supabase/schema.sql` | Tablas, funciones y permisos de la base |
 | `supabase/functions/staff/index.ts` | Función del servidor que crea, modifica y elimina colaboradores |
+| `supabase/functions/cliente/index.ts` | Función del servidor que envía y comprueba los códigos de los clientes |
+| `privacidad.html` | Política de privacidad |
 | `.vscode/` | Servidor local y arranque en Chrome |
 | `.nojekyll` | Hace que GitHub Pages publique los archivos sin procesarlos |
 
@@ -202,7 +207,7 @@ Los datos de la demo **no se trasladan**: hay que cargarlos de nuevo en el panel
 
 **Para volver a la demo**, deja ambos valores en `""` y publica. La base real no se borra.
 
-**Para empezar con otro proyecto de Supabase**, ejecuta todo `supabase/schema.sql` en **SQL Editor**, publica la función `staff` en **Edge Functions** con el contenido de `supabase/functions/staff/index.ts` y la opción **Verify JWT** desactivada (la función comprueba por sí misma que quien llama es administrador), crea el administrador y usa la URL y la clave *publishable* del proyecto nuevo.
+**Para empezar con otro proyecto de Supabase**, ejecuta todo `supabase/schema.sql` en **SQL Editor**, publica las funciones `staff` y `cliente` en **Edge Functions** con el contenido de sus archivos y la opción **Verify JWT** desactivada (`staff` comprueba por sí misma que quien llama es administrador, y `cliente` es pública con límites de uso), crea el administrador y usa la URL y la clave *publishable* del proyecto nuevo.
 
 > La clave *publishable* puede estar en la web: los permisos de la base limitan lo que permite hacer. La clave `secret` o `service_role` da acceso total y **nunca** debe ponerse en estos archivos.
 
@@ -272,9 +277,17 @@ select u.email from public.admins a join auth.users u on u.id = a.user_id;
 
 **Quitar uno:** elimina el usuario en **Authentication > Users**. Pierde también el permiso.
 
+**Celular perdido (verificación en dos pasos):** ejecuta esto y, al entrar de nuevo, el panel mostrará un QR nuevo. Hazlo solo si confirmaste en persona quién lo pide.
+
+```sql
+delete from auth.mfa_factors where user_id = (select id from auth.users where email = 'CORREO@ejemplo.com');
+```
+
+Un administrador nuevo debe entrar y vincular su aplicación cuanto antes: hasta entonces, su contraseña bastaría para que otra persona vinculara la suya.
+
 **Contraseña olvidada:** elimina ese usuario, créalo otra vez con una contraseña nueva y repite el paso 2. El contenido de la web no se pierde.
 
-**Recomendado:** desactiva el registro de usuarios nuevos en la configuración de Authentication. Hoy está activado y la web no lo necesita: los clientes usan un sistema aparte. Quien se registre por esa vía no obtiene permisos de administrador.
+**Pendiente:** desactiva el registro de usuarios nuevos en la configuración de Authentication. Hoy está activado y la web no lo necesita: los clientes usan un sistema aparte. Quien se registre por esa vía no obtiene permisos de administrador.
 
 ## 13. Base de datos
 
@@ -284,7 +297,8 @@ select u.email from public.admins a join auth.users u on u.id = a.user_id;
 | `posts`, `products`, `services`, `barbers`, `gallery` | Contenido de la web |
 | `customers` | Clientes. Dato personal: solo la leen los administradores. |
 | `customer_sessions` | Sesiones de clientes; duran 90 días |
-| `login_attempts` | Intentos fallidos; al quinto se bloquea 15 minutos |
+| `rate_hits` | Uso reciente, para los límites. La IP se guarda como huella cifrada y se borra en un máximo de dos días. |
+| `verified_phones` | Celulares confirmados que aún no terminan su registro; duran 20 minutos |
 | `admins` | Administradores |
 | `collaborators` | Colaboradores y si tienen acceso |
 | `audit_log` | Historial de cambios. La web solo puede leerlo, y solo un administrador. |
@@ -295,7 +309,7 @@ Las imágenes subidas están en **Storage**, en `media`, y son públicas para qu
 **Desbloquear a un cliente sin esperar:**
 
 ```sql
-delete from public.login_attempts where phone = '9XXXXXXXX';
+delete from public.rate_hits where key like '%phone%9XXXXXXXX';
 ```
 
 `schema.sql` se puede ejecutar más de una vez sin perder datos. Ojo: no añade columnas nuevas a tablas que ya existen; para eso hace falta un `alter table`.
@@ -306,11 +320,11 @@ En el plan gratuito, Supabase pausa los proyectos con poca actividad durante 7 d
 
 ### Copias de seguridad
 
-El código ya tiene historial en GitHub, pero **los datos no están ahí**. Una vez al mes, y antes de cualquier cambio en la base:
+El código ya tiene historial en GitHub, pero **los datos no están ahí**. Una vez por semana, y antes de cualquier cambio en la base:
 
 1. En **Table Editor**, exporta a CSV `settings`, `customers`, `audit_log` y las cinco tablas de contenido.
 2. Descarga las imágenes de **Storage > media**.
-3. Guarda todo en un lugar privado, fuera de la carpeta del proyecto. El archivo de clientes contiene datos personales.
+3. Guarda todo en un lugar privado, fuera de la carpeta del proyecto. El archivo de clientes contiene datos personales: ponle contraseña y borra las copias de más de 90 días.
 
 ## 14. Cambios comunes en el código
 
@@ -325,7 +339,9 @@ El código ya tiene historial en GitHub, pero **los datos no están ahí**. Una 
 | Campos de los formularios del panel | `TABS` en `admin.js`. Un campo nuevo necesita también su columna en la base. |
 | Ejemplos y valores por defecto | `SAMPLES` y `DEFAULTS` en `db.js` |
 | Zona horaria | `config.js` **y** `today_local()` en la base |
-| Formato de celular y DNI (otro país) | `account()` en `site.js`, y la tabla `customers`, `customer_register` y `customer_login` en la base |
+| Formato de celular (otro país) | `account()` en `site.js`, la función `cliente` y la tabla `customers` |
+| Límites de códigos | `LIMITS` en la función `cliente`; vuelve a publicarla |
+| Edad mínima | `isAdult()` en `db.js`, y `customer_enter` y `customer_create` en la base |
 
 **Actualizar la biblioteca de Supabase:** solo si hay un motivo de seguridad o un fallo. Reemplaza `assets/vendor/supabase.js` por el archivo para navegador (UMD) de `@supabase/supabase-js` versión 2. Prueba inicio de sesión, guardado, subida de imágenes y registro antes de publicar.
 
@@ -347,8 +363,10 @@ El código ya tiene historial en GitHub, pero **los datos no están ahí**. Una 
 
 ## 16. Lista de mantenimiento
 
-**Cada mes**
+**Cada semana**
 - [ ] Copia de seguridad de datos e imágenes.
+
+**Cada mes**
 - [ ] Probar reserva, pedido, registro de cliente y entrada al panel.
 - [ ] Revisar avisos por correo de Supabase y GitHub.
 
@@ -356,3 +374,24 @@ El código ya tiene historial en GitHub, pero **los datos no están ahí**. Una 
 - [ ] Revisar quiénes son administradores y quitar a quienes ya no deban entrar.
 - [ ] Comprobar los accesos a las cuentas de GitHub y Supabase, y activar la verificación en dos pasos.
 - [ ] Confirmar que se borraron las cuentas de quienes lo pidieron y revisar la política de privacidad.
+
+## 17. Códigos de acceso para clientes
+
+Los envía Twilio Verify, un servicio de pago por mensaje. Mientras no se configure, los clientes ven «El acceso con código todavía no está activado».
+
+1. Crea una cuenta en [Twilio](https://www.twilio.com) y, dentro, un servicio en **Verify > Services**.
+2. En Supabase, abre **Edge Functions > Secrets** y añade `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` y `TWILIO_VERIFY_SID` (empieza por `VA`). **Nunca** los pongas en los archivos del proyecto: el repositorio es público.
+3. En Twilio, permite mensajes solo a Perú y fija un límite de gasto.
+4. Prueba con tu celular desde la web.
+
+**WhatsApp:** necesita un remitente de WhatsApp aprobado en Twilio. Cuando lo tengas, cambia `codeChannels` en `assets/js/config.js` a `["sms", "whatsapp"]`.
+
+La función envía como máximo 100 códigos al día en total. Se cambia en `LIMITS`.
+
+## 18. Reglas de uso de la información
+
+- **Accesos:** una cuenta por persona, sin compartir contraseñas. Quita el acceso el mismo día que alguien se va.
+- **Clientes:** no copies la lista a celulares, grupos de WhatsApp ni correos. Úsala solo para atender la cuenta o enviar promociones a quien las aceptó.
+- **DNI:** no lo pidas ni lo anotes.
+- **Solicitudes de clientes:** responde a quien pida ver, corregir o borrar sus datos. Comprueba que escribe desde el celular de la cuenta y anota la fecha.
+- **Incidente** (contraseña robada, copia perdida, acceso extraño): cambia las contraseñas, quita el acceso afectado, revisa la Auditoría, anota qué pasó y consulta de inmediato si debes avisar a los clientes y a la Autoridad Nacional de Protección de Datos Personales. El plazo de referencia es de 48 horas.

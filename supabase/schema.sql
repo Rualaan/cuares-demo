@@ -83,11 +83,13 @@ create table if not exists public.admins (
 
 create table if not exists public.customers (
   id uuid primary key default gen_random_uuid(),
-  dni text not null unique check (dni ~ '^[0-9]{8}$'),
+  name text not null default '' check (char_length(name) <= 60),
   phone text not null unique check (phone ~ '^9[0-9]{8}$'),
   birth_date date not null check (birth_date > '1900-01-01'),
   promos boolean not null default false,
   consent_at timestamptz not null default now(),
+  policy_version text not null default '',
+  last_login_at timestamptz not null default now(),
   created_at timestamptz not null default now()
 );
 
@@ -97,16 +99,12 @@ create table if not exists public.customer_sessions (
   expires_at timestamptz not null
 );
 
-create table if not exists public.login_attempts (
-  phone text not null,
-  created_at timestamptz not null default now()
-);
-create index if not exists login_attempts_idx on public.login_attempts (phone, created_at);
-
 -- ---------- Funciones auxiliares ----------
 create or replace function public.is_admin() returns boolean
 language sql stable security definer set search_path = '' as $$
-  select exists (select 1 from public.admins a where a.user_id = auth.uid());
+  -- aal2 = además de la contraseña, puso el código de su aplicación (verificación en dos pasos)
+  select coalesce(auth.jwt() ->> 'aal', '') = 'aal2'
+     and exists (select 1 from public.admins a where a.user_id = auth.uid());
 $$;
 
 -- Fecha de hoy en la barbería (si no estás en Perú, cambia la zona aquí y en config.js)
@@ -141,7 +139,7 @@ begin
   end loop;
 end $$;
 
--- ---------- Cuentas de clientes (celular + DNI) ----------
+-- ---------- Cuentas de clientes ----------
 -- El navegador nunca lee la tabla customers: solo puede llamar a estas funciones.
 create or replace function public.new_customer_session(p_customer uuid) returns text
 language plpgsql security definer set search_path = '' as $$
@@ -151,56 +149,6 @@ begin
   insert into public.customer_sessions (token_hash, customer_id, expires_at)
   values (encode(sha256(v_token::bytea), 'hex'), p_customer, now() + interval '90 days');
   return v_token;
-end $$;
-
-create or replace function public.customer_register(
-  p_dni text, p_phone text, p_birth date, p_consent boolean, p_promos boolean
-) returns jsonb
-language plpgsql security definer set search_path = '' as $$
-declare v_id uuid;
-begin
-  if p_consent is not true then
-    return jsonb_build_object('ok', false, 'error', 'Debes aceptar el uso de tus datos para crear la cuenta.');
-  end if;
-  if p_dni is null or p_dni !~ '^[0-9]{8}$' then
-    return jsonb_build_object('ok', false, 'error', 'El DNI debe tener 8 números.');
-  end if;
-  if p_phone is null or p_phone !~ '^9[0-9]{8}$' then
-    return jsonb_build_object('ok', false, 'error', 'El celular debe tener 9 números y empezar con 9.');
-  end if;
-  if p_birth is null or p_birth <= '1900-01-01' or p_birth > public.today_local() then
-    return jsonb_build_object('ok', false, 'error', 'Revisa tu fecha de nacimiento.');
-  end if;
-  begin
-    insert into public.customers (dni, phone, birth_date, promos)
-    values (p_dni, p_phone, p_birth, coalesce(p_promos, false)) returning id into v_id;
-  exception when unique_violation then
-    return jsonb_build_object('ok', false, 'error', 'Ya hay una cuenta con esos datos. Prueba a iniciar sesión.');
-  end;
-  return jsonb_build_object('ok', true, 'token', public.new_customer_session(v_id));
-end $$;
-
-create or replace function public.customer_login(p_phone text, p_dni text) returns jsonb
-language plpgsql security definer set search_path = '' as $$
-declare v_id uuid;
-begin
-  if p_phone is null or p_phone !~ '^9[0-9]{8}$' or p_dni is null then
-    return jsonb_build_object('ok', false, 'error', 'El celular o el DNI no coinciden.');
-  end if;
-  -- Un intento a la vez por celular, para que el límite no se pueda esquivar en paralelo
-  perform pg_advisory_xact_lock(hashtext(p_phone));
-  delete from public.login_attempts where created_at < now() - interval '1 day';
-  if (select count(*) from public.login_attempts
-      where phone = p_phone and created_at > now() - interval '15 minutes') >= 5 then
-    return jsonb_build_object('ok', false, 'error', 'Demasiados intentos. Espera 15 minutos y vuelve a probar.');
-  end if;
-  select id into v_id from public.customers where phone = p_phone and dni = p_dni;
-  if v_id is null then
-    insert into public.login_attempts (phone) values (p_phone);
-    return jsonb_build_object('ok', false, 'error', 'El celular o el DNI no coinciden.');
-  end if;
-  delete from public.login_attempts where phone = p_phone;
-  return jsonb_build_object('ok', true, 'token', public.new_customer_session(v_id));
 end $$;
 
 create or replace function public.customer_me(p_token text) returns jsonb
@@ -213,6 +161,7 @@ begin
   if c.id is null then return null; end if;
   v_bday := public.is_birthday(c.birth_date);
   return jsonb_build_object(
+    'name', c.name,
     'phone_end', right(c.phone, 3),
     'birth_md', to_char(c.birth_date, 'MM-DD'),
     'promos', c.promos,
@@ -242,24 +191,21 @@ $$;
 -- ---------- Permisos ----------
 revoke execute on function public.is_admin(), public.today_local(), public.is_birthday(date),
   public.touch_site(), public.new_customer_session(uuid),
-  public.customer_register(text, text, date, boolean, boolean), public.customer_login(text, text),
   public.customer_me(text), public.customer_set_promos(text, boolean), public.customer_logout(text)
 from public, anon, authenticated;
 
 grant execute on function public.today_local(),
-  public.customer_register(text, text, date, boolean, boolean), public.customer_login(text, text),
   public.customer_me(text), public.customer_set_promos(text, boolean), public.customer_logout(text)
 to anon, authenticated;
 grant execute on function public.is_admin() to authenticated;
 
 revoke all on public.settings, public.posts, public.products, public.services, public.barbers,
   public.gallery, public.site_version, public.admins, public.customers,
-  public.customer_sessions, public.login_attempts from anon, authenticated;
+  public.customer_sessions from anon, authenticated;
 grant select on public.settings, public.posts, public.products, public.services,
   public.barbers, public.gallery, public.site_version to anon, authenticated;
 grant insert, update, delete on public.settings, public.posts, public.products,
   public.services, public.barbers, public.gallery to authenticated;
-grant select, delete on public.customers to authenticated;
 
 alter table public.settings enable row level security;
 alter table public.posts enable row level security;
@@ -271,7 +217,6 @@ alter table public.site_version enable row level security;
 alter table public.admins enable row level security;
 alter table public.customers enable row level security;
 alter table public.customer_sessions enable row level security;
-alter table public.login_attempts enable row level security;
 
 do $$
 declare t text;
@@ -450,6 +395,129 @@ create policy "colaborador ve media" on storage.objects for select to authentica
 drop policy if exists "colaborador sube media" on storage.objects;
 create policy "colaborador sube media" on storage.objects for insert to authenticated
   with check (bucket_id = 'media' and (select public.my_role()) = 'colaborador');
+
+-- =====================================================================
+--  ACCESO DE CLIENTES CON CÓDIGO, LÍMITES Y LIMPIEZA DE DATOS
+--  Ya no se guarda el DNI. El celular se confirma con un código que envía
+--  la función "cliente"; los límites de uso se cuentan aquí.
+-- =====================================================================
+alter table public.customers drop column if exists dni;
+alter table public.customers add column if not exists name text not null default '' check (char_length(name) <= 60);
+alter table public.customers add column if not exists policy_version text not null default '';
+alter table public.customers add column if not exists last_login_at timestamptz not null default now();
+drop function if exists public.customer_register(text, text, date, boolean, boolean);
+drop function if exists public.customer_login(text, text);
+drop table if exists public.login_attempts;
+
+-- La IP no se guarda en claro: "key" lleva una huella cifrada
+create table if not exists public.rate_hits (
+  key text not null,
+  at timestamptz not null default now()
+);
+create index if not exists rate_hits_idx on public.rate_hits (key, at);
+
+-- Celulares ya confirmados que todavía deben completar su registro
+create table if not exists public.verified_phones (
+  token_hash text primary key,
+  phone text not null,
+  expires_at timestamptz not null
+);
+
+-- Anota un uso y responde si aún está dentro del límite
+create or replace function public.take_hit(p_key text, p_max int, p_minutes int) returns boolean
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform pg_advisory_xact_lock(hashtext(p_key)); -- para que no se pueda esquivar en paralelo
+  if (select count(*) from public.rate_hits
+      where key = p_key and at > now() - make_interval(mins => p_minutes)) >= p_max then
+    return false;
+  end if;
+  insert into public.rate_hits (key) values (p_key);
+  return true;
+end $$;
+
+-- Solo la llama la función "cliente", cuando el código ya se comprobó
+create or replace function public.customer_enter(p_phone text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare c public.customers; v_token text;
+begin
+  select * into c from public.customers where phone = p_phone;
+  if c.id is null then
+    v_token := gen_random_uuid()::text || gen_random_uuid()::text;
+    insert into public.verified_phones (token_hash, phone, expires_at)
+    values (encode(sha256(v_token::bytea), 'hex'), p_phone, now() + interval '20 minutes');
+    return jsonb_build_object('ok', true, 'proof', v_token);
+  end if;
+  if c.birth_date > (public.today_local() - interval '18 years')::date then
+    return jsonb_build_object('ok', false, 'error', 'Las cuentas son solo para mayores de 18 años.');
+  end if;
+  update public.customers set last_login_at = now() where id = c.id;
+  return jsonb_build_object('ok', true, 'token', public.new_customer_session(c.id));
+end $$;
+
+create or replace function public.customer_create(
+  p_proof text, p_name text, p_birth date, p_consent boolean, p_promos boolean, p_policy text
+) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_hash text := encode(sha256(p_proof::bytea), 'hex'); v_phone text; v_id uuid;
+begin
+  if p_consent is not true then
+    return jsonb_build_object('ok', false, 'error', 'Debes aceptar la política de privacidad para crear la cuenta.');
+  end if;
+  if char_length(trim(coalesce(p_name, ''))) not between 2 and 60 then
+    return jsonb_build_object('ok', false, 'error', 'Escribe tu nombre.');
+  end if;
+  if p_birth is null or p_birth <= '1900-01-01' or p_birth > public.today_local() then
+    return jsonb_build_object('ok', false, 'error', 'Revisa tu fecha de nacimiento.');
+  end if;
+  if p_birth > (public.today_local() - interval '18 years')::date then
+    return jsonb_build_object('ok', false, 'error', 'Las cuentas son solo para mayores de 18 años.');
+  end if;
+  delete from public.verified_phones where token_hash = v_hash and expires_at > now() returning phone into v_phone;
+  if v_phone is null then
+    return jsonb_build_object('ok', false, 'error', 'Pasó demasiado tiempo. Pide otro código.');
+  end if;
+  begin
+    insert into public.customers (name, phone, birth_date, promos, policy_version)
+    values (trim(p_name), v_phone, p_birth, coalesce(p_promos, false), left(coalesce(p_policy, ''), 20)) returning id into v_id;
+  exception when unique_violation then
+    return jsonb_build_object('ok', false, 'error', 'Ya tienes una cuenta. Pide otro código para entrar.');
+  end;
+  return jsonb_build_object('ok', true, 'token', public.new_customer_session(v_id));
+end $$;
+
+-- El panel lee los clientes por aquí para que cada consulta quede en la auditoría
+create or replace function public.customers_list() returns jsonb
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.is_admin() then raise exception 'Sin permiso' using errcode = '42501'; end if;
+  insert into public.audit_log (actor_id, actor, actor_role, action, section, label)
+  values (auth.uid(), coalesce((select email from auth.users where id = auth.uid()), ''), 'admin', 'consultar', 'customers', 'Lista de clientes');
+  return coalesce((select jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name, 'phone', c.phone,
+    'birth_date', c.birth_date, 'promos', c.promos) order by c.created_at desc) from public.customers c), '[]'::jsonb);
+end $$;
+
+-- Limpieza diaria: cuentas sin entrar en 24 meses, sesiones caducadas y datos temporales
+create or replace function public.purge_old() returns void
+language sql security definer set search_path = '' as $$
+  delete from public.customers where last_login_at < now() - interval '24 months';
+  delete from public.customer_sessions where expires_at < now();
+  delete from public.verified_phones where expires_at < now();
+  delete from public.rate_hits where at < now() - interval '1 day';
+$$;
+create extension if not exists pg_cron;
+select cron.schedule('limpiar-datos', '15 8 * * *', 'select public.purge_old()');
+
+revoke execute on function public.take_hit(text, int, int), public.customer_enter(text), public.customers_list(),
+  public.purge_old(), public.customer_create(text, text, date, boolean, boolean, text) from public, anon, authenticated;
+grant execute on function public.take_hit(text, int, int), public.customer_enter(text) to service_role;
+grant execute on function public.customer_create(text, text, date, boolean, boolean, text) to anon, authenticated;
+grant execute on function public.customers_list() to authenticated;
+
+revoke all on public.customers, public.rate_hits, public.verified_phones from anon, authenticated;
+grant delete, select (id) on public.customers to authenticated;
+alter table public.rate_hits enable row level security;
+alter table public.verified_phones enable row level security;
 
 -- =====================================================================
 --  ÚLTIMO PASO: convertirte en administrador

@@ -1,0 +1,12 @@
+# Datos y claves que nunca deben publicarse
+*.csv
+*.xlsx
+*.dump
+*.backup
+*.sql.gz
+*.zip
+.env
+.env.*
+respaldo*/
+backup*/
+supabase/.temp/

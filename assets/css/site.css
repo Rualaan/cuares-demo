@@ -201,3 +201,5 @@ label input,label select{margin-top:6px;font-weight:500}
 @media(prefers-reduced-motion:reduce){*,*::before{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 .btn{text-align:center}
 @media(min-width:761px){.gallery button:nth-child(4):last-child{grid-column:span 3}}
+.btn.line.dark{border-color:var(--k);color:var(--k)}
+.btn.line.dark:hover{background:var(--k);color:var(--w)}
