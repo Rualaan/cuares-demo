@@ -1,0 +1,281 @@
+// Capa de datos: misma interfaz para Supabase y para el modo demo.
+(() => {
+  const { supabaseUrl, supabaseKey, timezone } = window.CONFIG;
+  const demo = !(supabaseUrl && supabaseKey);
+  const TABLES = ["posts", "products", "services", "barbers", "gallery"];
+  const IMG = "assets/img/";
+
+  const DEFAULTS = {
+    name: "Cuares",
+    logo_url: IMG + "logo.png",
+    hero_title: "Tu corte. Tus herramientas. Un solo lugar.",
+    hero_text: "Barbería y artículos para barberos. Reserva tu cita o pide tus productos por WhatsApp.",
+    hero_image: IMG + "hero.svg",
+    about_title: "La barbería",
+    about_text: "En Cuares cortamos, perfilamos y también equipamos. Ven por tu corte y tu barba, o llévate máquinas, navajas, ceras y accesorios para trabajar como en la silla.\n\nCuéntanos qué buscas y te ayudamos a elegir.",
+    about_image: IMG + "local.svg",
+    country_code: "51", whatsapp: "", address: "", currency: "S/",
+    instagram: "", facebook: "", tiktok: "",
+    hours: [ // 0 = domingo
+      { open: "10:00", close: "14:00", closed: true },
+      ...Array.from({ length: 5 }, () => ({ open: "09:00", close: "20:00", closed: false })),
+      { open: "09:00", close: "21:00", closed: false }
+    ]
+  };
+
+  const SAMPLES = {
+    posts: [
+      { title: "Corte + barba en combo", description: "Reserva los dos servicios juntos y paga menos. Pregunta por el combo al escribirnos.", image_url: IMG + "promo-1.svg", kind: "promocion" },
+      { title: "Llegaron ceras y brochas", description: "Nuevos productos para peinar y afeitar, ya disponibles en tienda.", image_url: IMG + "promo-2.svg", kind: "novedad" },
+      { title: "Equipa tu barbería", description: "¿Abres local o renuevas herramientas? Escríbenos y armamos tu pedido.", image_url: IMG + "promo-3.svg", kind: "novedad" },
+      { title: "Tu regalo de cumpleaños", description: "Hoy tienes un descuento especial en tu corte. Muéstranos este mensaje al llegar.", image_url: IMG + "promo-2.svg", kind: "cumple" }
+    ],
+    products: [
+      { title: "Máquina de corte", description: "Inalámbrica, con cuchilla ajustable.", image_url: IMG + "p-maquina.svg", category: "Máquinas", price: 189, old_price: 220 },
+      { title: "Navaja clásica", description: "Para perfilados limpios y precisos.", image_url: IMG + "p-navaja.svg", category: "Herramientas", price: 35 },
+      { title: "Tijeras profesionales", description: "Filo suave para corte y texturizado.", image_url: IMG + "p-tijeras.svg", category: "Herramientas", price: 79 },
+      { title: "Peine de barbero", description: "Doble dentado, resistente al calor.", image_url: IMG + "p-peine.svg", category: "Accesorios", price: 12 },
+      { title: "Cera mate", description: "Fijación fuerte sin brillo.", image_url: IMG + "p-cera.svg", category: "Cuidado", price: 28 },
+      { title: "Brocha de afeitar", description: "Espuma densa y pareja.", image_url: IMG + "p-brocha.svg", category: "Cuidado", price: 32, in_stock: false }
+    ],
+    services: [
+      { title: "Corte clásico", description: "Tijera o máquina, con lavado.", price: 25, minutes: 40 },
+      { title: "Degradado", description: "Bajo, medio o alto, con acabado a navaja.", price: 30, minutes: 45 },
+      { title: "Barba", description: "Perfilado, toalla caliente y aceite.", price: 20, minutes: 30 },
+      { title: "Corte + barba", description: "El servicio completo.", price: 42, minutes: 70 },
+      { title: "Corte infantil", description: "Con paciencia, hasta los 12 años.", price: 20, minutes: 30 }
+    ],
+    barbers: [
+      { title: "Barbero 1", description: "Degradados y diseños", image_url: IMG + "b-1.svg" },
+      { title: "Barbero 2", description: "Cortes clásicos a tijera", image_url: IMG + "b-2.svg" },
+      { title: "Barbero 3", description: "Barba y afeitado", image_url: IMG + "b-3.svg", available: false }
+    ],
+    gallery: [
+      { title: "Degradado con líneas", image_url: IMG + "g-1.svg" },
+      { title: "Nuestro local", image_url: IMG + "local.svg" },
+      { title: "Peinado hacia atrás", image_url: IMG + "g-2.svg" },
+      { title: "Rizos con degradado", image_url: IMG + "g-3.svg" }
+    ]
+  };
+  const BASE = {
+    posts: { description: "", image_url: "", kind: "novedad", starts_on: null, ends_on: null },
+    products: { description: "", image_url: "", category: "", price: null, old_price: null, in_stock: true },
+    services: { description: "", price: null, minutes: null },
+    barbers: { description: "", image_url: "", available: true },
+    gallery: { image_url: "" }
+  };
+  const samplesFor = t => SAMPLES[t].map((r, i) => ({ ...BASE[t], active: true, sort: i, ...r }));
+
+  // ---------- Utilidades ----------
+  const now = () => { // fecha y hora en la barbería
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+      timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+    }).formatToParts(new Date()).map(x => [x.type, x.value]));
+    const date = `${p.year}-${p.month}-${p.day}`;
+    return { date, time: `${p.hour}:${p.minute}`, day: new Date(date + "T12:00:00Z").getUTCDay() };
+  };
+  const isBirthday = (md, date = now().date) => {
+    const y = +date.slice(0, 4), leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+    return md === date.slice(5) || (md === "02-29" && !leap && date.slice(5) === "02-28");
+  };
+  const inDates = p => { const d = now().date; return (!p.starts_on || p.starts_on <= d) && (!p.ends_on || p.ends_on >= d); };
+  const withDefaults = d => {
+    const s = { ...DEFAULTS, ...d };
+    for (const k of ["logo_url", "hero_image", "about_image", "name"]) if (!s[k]) s[k] = DEFAULTS[k];
+    if (!Array.isArray(s.hours) || s.hours.length !== 7) s.hours = DEFAULTS.hours;
+    return s;
+  };
+  const bySort = (a, b) => a.sort - b.sort || (b.created_at || "").localeCompare(a.created_at || "");
+  const TOKEN = "cuares_token";
+  const store = {
+    get: k => { try { return localStorage.getItem(k); } catch { return null; } },
+    set: (k, v) => localStorage.setItem(k, v),
+    del: k => { try { localStorage.removeItem(k); } catch { /* sin almacenamiento */ } }
+  };
+  const uid = () => crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
+
+  // Reduce la foto en el navegador antes de guardarla
+  async function shrink(file, max) {
+    if (!/^image\/(png|jpe?g|webp|heic|heif|avif)$/.test(file.type)) throw new Error("Usa una imagen JPG, PNG o WebP.");
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image();
+      await new Promise((ok, no) => {
+        img.onload = ok;
+        img.onerror = () => no(new Error("No se pudo leer esa imagen. Prueba con JPG o PNG."));
+        img.src = url;
+      });
+      const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const cv = document.createElement("canvas");
+      cv.width = Math.max(1, Math.round(img.naturalWidth * k));
+      cv.height = Math.max(1, Math.round(img.naturalHeight * k));
+      cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+      const make = type => new Promise(r => cv.toBlob(r, type, 0.85));
+      let blob = await make("image/webp");
+      // Safari antiguo no crea WebP: usa JPG para fotos y PNG si había transparencia
+      if (!blob || blob.type !== "image/webp") blob = await make(/jpe?g|hei[cf]/.test(file.type) ? "image/jpeg" : "image/png");
+      if (!blob) throw new Error("No se pudo procesar la imagen.");
+      return blob;
+    } finally { URL.revokeObjectURL(url); }
+  }
+
+  // ---------- Modo demo ----------
+  function demoApi() {
+    const KEY = "cuares_demo";
+    const read = () => {
+      try { const d = JSON.parse(store.get(KEY)); if (d) return d; } catch { /* se crea de nuevo */ }
+      const d = { settings: {}, customers: [] };
+      for (const t of TABLES) d[t] = samplesFor(t).map(r => ({ id: uid(), created_at: new Date().toISOString(), ...r }));
+      try { store.set(KEY, JSON.stringify(d)); } catch { /* solo lectura */ }
+      return d;
+    };
+    const write = d => {
+      try { store.set(KEY, JSON.stringify(d)); }
+      catch { throw new Error("El modo demo se quedó sin espacio. Conecta Supabase para guardar más imágenes."); }
+    };
+    const mine = () => { const t = store.get(TOKEN); return t && read().customers.find(c => c.id === t); };
+    return {
+      async site() {
+        const d = read(), out = { settings: withDefaults(d.settings) };
+        for (const t of TABLES) out[t] = d[t].filter(r => r.active && (t !== "posts" || (r.kind !== "cumple" && inDates(r)))).sort(bySort);
+        return out;
+      },
+      onChange(cb) { addEventListener("storage", e => { if (e.key === KEY) cb(); }); },
+      async register(c) {
+        const d = read();
+        if (d.customers.some(x => x.dni === c.dni || x.phone === c.phone)) throw new Error("Ya hay una cuenta con esos datos. Prueba a iniciar sesión.");
+        const row = { id: uid(), dni: c.dni, phone: c.phone, birth_date: c.birth, promos: c.promos, created_at: new Date().toISOString() };
+        d.customers.push(row); write(d); store.set(TOKEN, row.id);
+      },
+      async login(phone, dni) {
+        const c = read().customers.find(x => x.phone === phone && x.dni === dni);
+        if (!c) throw new Error("El celular o el DNI no coinciden.");
+        store.set(TOKEN, c.id);
+      },
+      async me() {
+        const c = mine(); if (!c) return null;
+        const md = c.birth_date.slice(5), birthday = isBirthday(md);
+        return { phone_end: c.phone.slice(-3), birth_md: md, promos: c.promos, birthday,
+          offers: birthday ? read().posts.filter(p => p.kind === "cumple" && p.active && inDates(p)).sort(bySort) : [] };
+      },
+      async setPromos(v) { const d = read(), c = d.customers.find(x => x.id === store.get(TOKEN)); if (c) { c.promos = v; write(d); } },
+      async logout() { store.del(TOKEN); },
+      admin: {
+        async session() { return { email: "Modo demo" }; },
+        async signIn() {}, async signOut() {},
+        async list(t) { return read()[t].sort(bySort); },
+        async save(t, row) {
+          const d = read(), i = d[t].findIndex(r => r.id === row.id);
+          if (i >= 0) d[t][i] = { ...d[t][i], ...row };
+          else d[t].push({ ...BASE[t], active: true, sort: 0, ...row, id: uid(), created_at: new Date().toISOString() });
+          write(d);
+        },
+        async remove(t, id) { const d = read(); d[t] = d[t].filter(r => r.id !== id); write(d); },
+        async settings() { return withDefaults(read().settings); },
+        async saveSettings(s) { const d = read(); d.settings = s; write(d); },
+        async upload(file) {
+          const blob = await shrink(file, 800);
+          return new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(blob); });
+        },
+        async dropImage() {},
+        async customers() { return read().customers; }
+      }
+    };
+  }
+
+  // ---------- Supabase ----------
+  function supaApi() {
+    const sb = window.supabase.createClient(supabaseUrl, supabaseKey);
+    const run = async q => {
+      const { data, error } = await q;
+      if (error) { console.error(error); throw new Error("No se pudo completar la acción. Revisa tu conexión e inténtalo de nuevo."); }
+      return data;
+    };
+    const account = async (fn, args) => {
+      const r = await run(sb.rpc(fn, args));
+      if (!r.ok) throw new Error(r.error);
+      store.set(TOKEN, r.token);
+    };
+    const all = async (t, publicOnly) => {
+      let q = sb.from(t).select("*");
+      if (publicOnly) { q = q.eq("active", true); if (t === "posts") q = q.neq("kind", "cumple"); }
+      const rows = (await run(q)).sort(bySort);
+      return publicOnly && t === "posts" ? rows.filter(inDates) : rows;
+    };
+    const settings = async () => withDefaults((await run(sb.from("settings").select("data").eq("id", 1).maybeSingle()))?.data);
+    const isAdmin = async () => {
+      const { data } = await sb.auth.getSession();
+      if (!data.session) return null;
+      return await run(sb.rpc("is_admin")) ? { email: data.session.user.email } : null;
+    };
+    return {
+      async site() {
+        const [s, ...lists] = await Promise.all([settings(), ...TABLES.map(t => all(t, true))]);
+        return { settings: s, ...Object.fromEntries(TABLES.map((t, i) => [t, lists[i]])) };
+      },
+      onChange(cb) {
+        let timer; const soon = () => { clearTimeout(timer); timer = setTimeout(cb, 400); };
+        sb.channel("site").on("postgres_changes", { event: "UPDATE", schema: "public", table: "site_version" }, soon).subscribe();
+        document.addEventListener("visibilitychange", () => { if (!document.hidden) soon(); });
+      },
+      register: c => account("customer_register", { p_dni: c.dni, p_phone: c.phone, p_birth: c.birth, p_consent: c.consent, p_promos: c.promos }),
+      login: (phone, dni) => account("customer_login", { p_phone: phone, p_dni: dni }),
+      async me() {
+        const t = store.get(TOKEN); if (!t) return null;
+        const c = await run(sb.rpc("customer_me", { p_token: t }));
+        if (!c) store.del(TOKEN);
+        return c;
+      },
+      setPromos: v => run(sb.rpc("customer_set_promos", { p_token: store.get(TOKEN), p_promos: v })),
+      async logout() {
+        const t = store.get(TOKEN); store.del(TOKEN);
+        if (t) await run(sb.rpc("customer_logout", { p_token: t }));
+      },
+      admin: {
+        session: isAdmin,
+        async signIn(email, password) {
+          const { error } = await sb.auth.signInWithPassword({ email, password });
+          if (error) throw new Error(error.status === 400 ? "Correo o contraseña incorrectos." : "No se pudo entrar. Inténtalo de nuevo.");
+          if (!await isAdmin()) { await sb.auth.signOut(); throw new Error("Esta cuenta no es de administrador."); }
+        },
+        signOut: () => sb.auth.signOut(),
+        list: t => all(t, false),
+        save: (t, { id, created_at, ...row }) => run(id ? sb.from(t).update(row).eq("id", id).select("id").single() : sb.from(t).insert(row)),
+        remove: (t, id) => run(sb.from(t).delete().eq("id", id)),
+        settings,
+        saveSettings: s => run(sb.from("settings").update({ data: s }).eq("id", 1).select("id").single()),
+        async upload(file) {
+          const blob = await shrink(file, 1600);
+          const path = `${uid()}.${blob.type.split("/")[1].replace("jpeg", "jpg")}`;
+          await run(sb.storage.from("media").upload(path, blob, { contentType: blob.type, cacheControl: "31536000" }));
+          return sb.storage.from("media").getPublicUrl(path).data.publicUrl;
+        },
+        async dropImage(url) {
+          const i = (url || "").indexOf("/object/public/media/");
+          if (i > 0) await sb.storage.from("media").remove([url.slice(i + 21)]);
+        },
+        async customers() {
+          const out = [];
+          for (let i = 0; ; i += 1000) { // Supabase entrega 1000 filas por consulta
+            const part = await run(sb.from("customers").select("*").order("created_at", { ascending: false }).order("id").range(i, i + 999));
+            out.push(...part);
+            if (part.length < 1000) return out;
+          }
+        }
+      }
+    };
+  }
+
+  const api = demo ? demoApi() : supaApi();
+  api.admin.loadSamples = async t => { for (const r of samplesFor(t)) await api.admin.save(t, r); };
+
+  // ---------- Ayudas compartidas ----------
+  const esc = v => String(v ?? "").replace(/[&<>"']/g, m => `&#${m.charCodeAt(0)};`);
+  const safeImg = u => /^(https:\/\/|assets\/|data:image\/(webp|png|jpeg);)/.test(u || "") ? u : "";
+  const money = (n, cur) => n == null || n === "" ? "Consultar" : `${cur} ${Number(n).toFixed(2).replace(/\.00$/, "")}`;
+  const digits = v => String(v || "").replace(/\D/g, "");
+  const wa = (s, phone, text) => `https://wa.me/${digits(s.country_code)}${digits(phone)}?text=${encodeURIComponent(text)}`;
+  window.DB = { demo, now, isBirthday, ...api };
+  window.UI = { esc, safeImg, money, digits, wa };
+})();
