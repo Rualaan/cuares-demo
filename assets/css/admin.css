@@ -82,3 +82,12 @@ dialog::backdrop{background:#000b}
   .day{grid-template-columns:1fr 1fr;padding-bottom:12px;border-bottom:1px solid var(--w2)}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+/* Colaboradores y auditoría */
+.side-foot #me{min-height:0;padding:6px 14px;font-size:14px;white-space:normal;overflow-wrap:anywhere;background:none}
+.side-foot #me:empty{display:none}
+.sum{font-weight:700;padding:18px 0 8px;border-bottom:2px solid}
+.log{padding:14px 0;border-bottom:1px solid var(--w2);overflow-wrap:anywhere;break-inside:avoid}
+.log small{display:inline}
+.log ul{margin:6px 0 0;padding-left:20px;font-size:15px}
+@media(max-width:860px){.side-foot #me{display:none}}
+@media print{aside,.noprint,.demo,.filters,#toast{display:none!important}#app{display:block}#app>main{padding:0;max-width:none}body{background:#fff}}

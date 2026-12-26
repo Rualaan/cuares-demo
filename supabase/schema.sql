@@ -321,6 +321,137 @@ begin
 end $$;
 
 -- =====================================================================
+--  COLABORADORES Y AUDITORÍA
+--  admins         -> control total
+--  collaborators  -> crean, editan y ocultan contenido (no eliminan)
+-- =====================================================================
+create table if not exists public.collaborators (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  name text not null check (char_length(name) between 1 and 80),
+  email text not null,
+  active boolean not null default true,
+  password_changed_at timestamptz,
+  updated_by uuid,
+  created_at timestamptz not null default now()
+);
+
+-- Sin claves foráneas: el historial se conserva aunque se elimine al usuario.
+create table if not exists public.audit_log (
+  id bigint generated always as identity primary key,
+  at timestamptz not null default now(),
+  day date not null default public.today_local(),
+  actor_id uuid,
+  actor text not null,
+  actor_role text not null,
+  action text not null,
+  section text not null,
+  row_id text,
+  label text not null default '',
+  changes jsonb not null default '{}'::jsonb
+);
+create index if not exists audit_log_day_idx on public.audit_log (day, id);
+
+create or replace function public.my_role() returns text
+language sql stable security definer set search_path = '' as $$
+  select case
+    when exists (select 1 from public.admins where user_id = auth.uid()) then 'admin'
+    when exists (select 1 from public.collaborators where user_id = auth.uid() and active) then 'colaborador'
+  end;
+$$;
+
+create or replace function public.audit_row() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare
+  o jsonb := case when tg_op <> 'INSERT' then to_jsonb(old) end;
+  n jsonb := case when tg_op <> 'DELETE' then to_jsonb(new) end;
+  r jsonb := coalesce(n, o);
+  -- La función "staff" actúa con la clave del servidor e indica quién lo pidió en updated_by
+  v_actor uuid := coalesce(auth.uid(), (r ->> 'updated_by')::uuid);
+  v_hidden text[] := array['id', 'user_id', 'created_at', 'updated_by'];
+  v_label text;
+  v_changes jsonb;
+begin
+  v_label := case tg_table_name
+    when 'settings' then 'Configuración'
+    when 'collaborators' then (r ->> 'name') || ' (' || (r ->> 'email') || ')'
+    when 'customers' then 'Celular terminado en ' || right(r ->> 'phone', 3)
+    else r ->> 'title' end;
+  if tg_table_name = 'customers' then
+    v_changes := '{}'; -- no se copian datos personales de quien pidió borrarse
+  elsif tg_op = 'UPDATE' then
+    if tg_table_name = 'settings' then o := o -> 'data'; n := n -> 'data'; end if;
+    select jsonb_object_agg(k, jsonb_build_object('antes', o -> k, 'despues', n -> k)) into v_changes
+    from (select jsonb_object_keys(o || n) k) x
+    where (o -> k) is distinct from (n -> k) and k <> all (v_hidden);
+    if v_changes is null then return null; end if; -- no cambió nada
+  else
+    v_changes := r - v_hidden;
+  end if;
+  insert into public.audit_log (actor_id, actor, actor_role, action, section, row_id, label, changes)
+  values (
+    v_actor,
+    coalesce((select c.name || ' (' || c.email || ')' from public.collaborators c where c.user_id = v_actor),
+             (select u.email from auth.users u where u.id = v_actor), 'Sistema'),
+    case when exists (select 1 from public.admins where user_id = v_actor) then 'admin'
+         when exists (select 1 from public.collaborators where user_id = v_actor) then 'colaborador'
+         else 'sistema' end,
+    case tg_op when 'INSERT' then 'crear' when 'UPDATE' then 'modificar' else 'eliminar' end,
+    tg_table_name, coalesce(r ->> 'id', r ->> 'user_id'), coalesce(v_label, ''), v_changes);
+  return null;
+end $$;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['settings','posts','products','services','barbers','gallery','collaborators'] loop
+    execute format('drop trigger if exists audit_row on public.%I', t);
+    execute format('create trigger audit_row after insert or update or delete on public.%I
+                    for each row execute function public.audit_row()', t);
+  end loop;
+end $$;
+drop trigger if exists audit_row on public.customers;
+create trigger audit_row after delete on public.customers for each row execute function public.audit_row();
+
+revoke execute on function public.my_role(), public.audit_row() from public, anon, authenticated;
+grant execute on function public.my_role() to authenticated;
+
+-- Nadie puede escribir ni borrar la auditoría desde la web, tampoco el administrador
+revoke all on public.collaborators, public.audit_log from anon, authenticated;
+grant select on public.collaborators, public.audit_log to authenticated;
+grant select, insert, update, delete on public.collaborators to service_role;
+grant select on public.admins to service_role;
+alter table public.collaborators enable row level security;
+alter table public.audit_log enable row level security;
+drop policy if exists "admin ve" on public.collaborators;
+create policy "admin ve" on public.collaborators for select to authenticated using ((select public.is_admin()));
+drop policy if exists "admin ve" on public.audit_log;
+create policy "admin ve" on public.audit_log for select to authenticated using ((select public.is_admin()));
+
+do $$
+declare t text; c text;
+begin
+  foreach t in array array['posts','products','services','barbers','gallery'] loop
+    foreach c in array array['ve','crea','edita'] loop
+      execute format('drop policy if exists "colaborador %s" on public.%I', c, t);
+    end loop;
+    execute format('create policy "colaborador ve" on public.%I for select to authenticated
+                    using ((select public.my_role()) = ''colaborador'')', t);
+    execute format('create policy "colaborador crea" on public.%I for insert to authenticated
+                    with check ((select public.my_role()) = ''colaborador'')', t);
+    execute format('create policy "colaborador edita" on public.%I for update to authenticated
+                    using ((select public.my_role()) = ''colaborador'')
+                    with check ((select public.my_role()) = ''colaborador'')', t);
+  end loop;
+end $$;
+
+drop policy if exists "colaborador ve media" on storage.objects;
+create policy "colaborador ve media" on storage.objects for select to authenticated
+  using (bucket_id = 'media' and (select public.my_role()) = 'colaborador');
+drop policy if exists "colaborador sube media" on storage.objects;
+create policy "colaborador sube media" on storage.objects for insert to authenticated
+  with check (bucket_id = 'media' and (select public.my_role()) = 'colaborador');
+
+-- =====================================================================
 --  ÚLTIMO PASO: convertirte en administrador
 --  1. Authentication > Users > Add user: tu correo y una contraseña fuerte.
 --  2. Quita los guiones de abajo, pon tu correo y ejecuta solo esas líneas.

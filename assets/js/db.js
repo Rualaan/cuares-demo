@@ -125,7 +125,7 @@
     const KEY = "cuares_demo";
     const read = () => {
       try { const d = JSON.parse(store.get(KEY)); if (d) return d; } catch { /* se crea de nuevo */ }
-      const d = { settings: {}, customers: [] };
+      const d = { settings: {}, customers: [], collaborators: [], audit: [] };
       for (const t of TABLES) d[t] = samplesFor(t).map(r => ({ id: uid(), created_at: new Date().toISOString(), ...r }));
       try { store.set(KEY, JSON.stringify(d)); } catch { /* solo lectura */ }
       return d;
@@ -133,6 +133,17 @@
     const write = d => {
       try { store.set(KEY, JSON.stringify(d)); }
       catch { throw new Error("El modo demo se quedó sin espacio. Conecta Supabase para guardar más imágenes."); }
+    };
+    // Misma información que guarda audit_row() en la base real
+    const log = (d, action, section, label, before, after) => {
+      const keys = Object.keys({ ...before, ...after }).filter(k => !["id", "user_id", "created_at"].includes(k)), changes = {};
+      for (const k of keys) {
+        if (action !== "modificar") changes[k] = (after || before)[k];
+        else if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) changes[k] = { antes: before[k], despues: after[k] };
+      }
+      if (action === "modificar" && !Object.keys(changes).length) return;
+      const short = JSON.parse(JSON.stringify(changes, (k, v) => typeof v === "string" && v.startsWith("data:") ? "(imagen)" : v));
+      d.audit = [{ id: Date.now() + Math.random(), at: new Date().toISOString(), day: now().date, actor: "Modo demo", actor_role: "admin", action, section, label, changes: short }, ...(d.audit || [])].slice(0, 500);
     };
     const mine = () => { const t = store.get(TOKEN); return t && read().customers.find(c => c.id === t); };
     return {
@@ -162,18 +173,37 @@
       async setPromos(v) { const d = read(), c = d.customers.find(x => x.id === store.get(TOKEN)); if (c) { c.promos = v; write(d); } },
       async logout() { store.del(TOKEN); },
       admin: {
-        async session() { return { email: "Modo demo" }; },
+        // admin.html?rol=colaborador muestra cómo ve el panel un colaborador
+        async session() { return { email: "Modo demo", role: new URLSearchParams(location.search).get("rol") === "colaborador" ? "colaborador" : "admin" }; },
         async signIn() {}, async signOut() {},
         async list(t) { return read()[t].sort(bySort); },
         async save(t, row) {
           const d = read(), i = d[t].findIndex(r => r.id === row.id);
-          if (i >= 0) d[t][i] = { ...d[t][i], ...row };
-          else d[t].push({ ...BASE[t], active: true, sort: 0, ...row, id: uid(), created_at: new Date().toISOString() });
+          const old = d[t][i], next = old ? { ...old, ...row } : { ...BASE[t], active: true, sort: 0, ...row, id: uid(), created_at: new Date().toISOString() };
+          if (old) d[t][i] = next; else d[t].push(next);
+          log(d, old ? "modificar" : "crear", t, next.title, old, next);
           write(d);
         },
-        async remove(t, id) { const d = read(); d[t] = d[t].filter(r => r.id !== id); write(d); },
+        async remove(t, id) {
+          const d = read(), old = d[t].find(r => r.id === id); if (!old) return;
+          d[t] = d[t].filter(r => r.id !== id);
+          log(d, "eliminar", t, t === "customers" ? `Celular terminado en ${old.phone.slice(-3)}` : old.title, t === "customers" ? {} : old);
+          write(d);
+        },
         async settings() { return withDefaults(read().settings); },
-        async saveSettings(s) { const d = read(); d.settings = s; write(d); },
+        async saveSettings(s) { const d = read(); log(d, "modificar", "settings", "Configuración", withDefaults(d.settings), s); d.settings = s; write(d); },
+        async collaborators() { return read().collaborators || []; },
+        async staff(action, p) {
+          const d = read(), all = d.collaborators ||= [], i = all.findIndex(c => c.user_id === p.id), old = all[i];
+          if (action !== "delete" && all.some(c => c.email === p.email && c !== old)) throw new Error("Ya existe un usuario con ese correo.");
+          // En la demo la contraseña no se guarda
+          const next = action === "delete" ? null : { user_id: old?.user_id || uid(), name: p.name, email: p.email, active: p.active !== false };
+          if (!next) all.splice(i, 1); else if (old) all[i] = next; else all.push(next);
+          const c = next || old;
+          log(d, { create: "crear", update: "modificar", delete: "eliminar" }[action], "collaborators", `${c.name} (${c.email})`, old, next);
+          write(d);
+        },
+        async audit(from, to) { return (read().audit || []).filter(r => r.day >= from && r.day <= to); },
         async upload(file) {
           const blob = await shrink(file, 800);
           return new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(blob); });
@@ -204,10 +234,19 @@
       return publicOnly && t === "posts" ? rows.filter(inDates) : rows;
     };
     const settings = async () => withDefaults((await run(sb.from("settings").select("data").eq("id", 1).maybeSingle()))?.data);
-    const isAdmin = async () => {
+    const session = async () => {
       const { data } = await sb.auth.getSession();
       if (!data.session) return null;
-      return await run(sb.rpc("is_admin")) ? { email: data.session.user.email } : null;
+      const role = await run(sb.rpc("my_role"));
+      return role ? { email: data.session.user.email, role } : null;
+    };
+    const paged = async query => { // Supabase entrega 1000 filas por consulta
+      const out = [];
+      for (let i = 0; ; i += 1000) {
+        const part = await run(query().range(i, i + 999));
+        out.push(...part);
+        if (part.length < 1000) return out;
+      }
     };
     return {
       async site() {
@@ -233,11 +272,11 @@
         if (t) await run(sb.rpc("customer_logout", { p_token: t }));
       },
       admin: {
-        session: isAdmin,
+        session,
         async signIn(email, password) {
           const { error } = await sb.auth.signInWithPassword({ email, password });
           if (error) throw new Error(error.status === 400 ? "Correo o contraseña incorrectos." : "No se pudo entrar. Inténtalo de nuevo.");
-          if (!await isAdmin()) { await sb.auth.signOut(); throw new Error("Esta cuenta no es de administrador."); }
+          if (!await session()) { await sb.auth.signOut(); throw new Error("Esta cuenta no tiene acceso al panel o está desactivada."); }
         },
         signOut: () => sb.auth.signOut(),
         list: t => all(t, false),
@@ -255,14 +294,16 @@
           const i = (url || "").indexOf("/object/public/media/");
           if (i > 0) await sb.storage.from("media").remove([url.slice(i + 21)]);
         },
-        async customers() {
-          const out = [];
-          for (let i = 0; ; i += 1000) { // Supabase entrega 1000 filas por consulta
-            const part = await run(sb.from("customers").select("*").order("created_at", { ascending: false }).order("id").range(i, i + 999));
-            out.push(...part);
-            if (part.length < 1000) return out;
-          }
-        }
+        customers: () => paged(() => sb.from("customers").select("*").order("created_at", { ascending: false }).order("id")),
+        collaborators: () => run(sb.from("collaborators").select("user_id,name,email,active").order("name")),
+        async staff(action, p) {
+          const { error } = await sb.functions.invoke("staff", { body: { action, ...p } });
+          if (!error) return;
+          console.error(error);
+          const info = await error.context?.json?.().catch(() => null);
+          throw new Error(info?.error || "No se pudo completar la acción. Inténtalo de nuevo.");
+        },
+        audit: (from, to) => paged(() => sb.from("audit_log").select("*").gte("day", from).lte("day", to).order("id", { ascending: false }))
       }
     };
   }

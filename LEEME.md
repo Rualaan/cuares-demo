@@ -17,6 +17,7 @@ Mientras `assets/js/config.js` no tenga la clave de Supabase, todo funciona en *
    ```
 
 4. En **Settings > API Keys**, copia la clave **publishable** y pégala en `supabaseKey`, en `assets/js/config.js`. Nunca uses la clave `secret` ni `service_role`.
+   En un proyecto nuevo, publica también la función `supabase/functions/staff` con **Verify JWT** desactivado; sin ella no se pueden gestionar colaboradores.
 5. Entra en `admin.html`. En cada sección vacía puedes pulsar **Cargar ejemplos** y luego editarlos.
 6. En **Configuración**, pon el celular de WhatsApp, la dirección, los horarios y el logo.
 

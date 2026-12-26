@@ -18,8 +18,13 @@
     barbers: { n: "Barberos", one: "barbero", f: [{ ...title, l: "Nombre" }, { ...desc, l: "Especialidad" }, { ...image, l: "Foto" }],
       sub: r => [r.description], extra: { k: "available", on: "Disponible", off: "No disponible" } },
     gallery: { n: "Galería", one: "imagen", f: [title, { ...image, req: true }], sub: () => [] },
-    customers: { n: "Clientes" }, settings: { n: "Configuración" }
+    customers: { n: "Clientes", admin: true, load: () => Promise.all([A.customers(), A.list("posts")]), show: got => { [people, rows] = got; customers(); } },
+    settings: { n: "Configuración", admin: true, load: () => A.settings(), show: got => { S = got; settings(); } },
+    collaborators: { n: "Colaboradores", one: "colaborador", admin: true, load: () => A.collaborators(), show: got => { rows = got; staff(); } },
+    audit: { n: "Auditoría", admin: true, load: async () => null, show: () => audit() }
   };
+  let isAdmin = false;
+  const allowed = t => TABS[t] && (isAdmin || !TABS[t].admin);
   let tab = "posts", rows = [], S = {}, people = [];
   const dmy = d => d.split("-").reverse().join("/");
   let timer;
@@ -97,12 +102,12 @@
         <button class="sw" type="button" role="switch" data-a="active" aria-checked="${r.active}">${r.active ? "Visible" : "Oculto"}</button>
         <button type="button" data-a="up" aria-label="Subir ${esc(r.title)}" ${i ? "" : "disabled"}>↑</button>
         <button type="button" data-a="down" aria-label="Bajar ${esc(r.title)}" ${i < rows.length - 1 ? "" : "disabled"}>↓</button>
-        <button type="button" data-a="edit">Editar</button><button type="button" class="del" data-a="del">Eliminar</button></div></div>`).join("")
+        <button type="button" data-a="edit">Editar</button>${isAdmin ? `<button type="button" class="del" data-a="del">Eliminar</button>` : ""}</div></div>`).join("")
       || `<div class="empty"><p>Aún no hay nada en esta sección.</p><button class="btn line" type="button" id="samples">Cargar ejemplos para empezar</button></div>`;
     if ($("samples")) $("samples").onclick = async e => { e.target.disabled = true; await attempt(() => A.loadSamples(tab), "Ejemplos cargados. Edítalos con tus datos."); open(tab); };
   }
   $("view").addEventListener("click", async e => {
-    const b = e.target.closest("[data-a]"); if (!b) return;
+    const b = e.target.closest("[data-i] [data-a]"); if (!b) return;
     const i = +b.closest("[data-i]").dataset.i, r = rows[i], a = b.dataset.a, t = tab;
     if (a === "edit") return edit(r);
     if (a === "del") return confirmDelete(r.title, async () => { await A.remove(t, r.id); if (r.image_url) A.dropImage(r.image_url).catch(console.error); });
@@ -178,36 +183,131 @@
     };
   }
 
+  // ---------- Colaboradores ----------
+  function staff() {
+    $("view").innerHTML = `<p style="padding:14px 0">Pueden crear, editar y ocultar contenido. No pueden eliminar ni ver clientes, configuración, colaboradores o auditoría.</p>` +
+      (rows.map((c, i) => `<div class="rowi noimg${c.active ? "" : " off"}"><div class="inf"><h3>${esc(c.name)}</h3><p>${esc(c.email)} · ${c.active ? "con acceso" : "sin acceso"}</p></div>
+        <div class="acts"><button type="button" data-staff="${i}">Editar</button><button type="button" class="del" data-fire="${i}">Eliminar</button></div></div>`).join("") || `<p class="empty">Aún no hay colaboradores.</p>`);
+    $("view").querySelectorAll("[data-staff]").forEach(b => b.onclick = () => staffForm(rows[b.dataset.staff]));
+    $("view").querySelectorAll("[data-fire]").forEach(b => b.onclick = () => { const c = rows[b.dataset.fire]; confirmDelete(`a ${c.name} (${c.email})`, () => A.staff("delete", { id: c.user_id })); });
+  }
+  function staffForm(c) {
+    modal(c ? "Editar colaborador" : "Añadir colaborador", `<form id="f" autocomplete="off"><label>Nombre<input name="name" required maxlength="80" value="${esc(c?.name)}"></label>
+      <label>Correo<input name="email" type="email" required autocomplete="off" value="${esc(c?.email)}"><small>Con este correo entrará al panel.</small></label>
+      <label>${c ? "Contraseña nueva (opcional)" : "Contraseña"}<input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="72" ${c ? "" : "required"}><small>Mínimo 10 caracteres. ${c ? "Déjala vacía para no cambiarla." : "Entrégasela en persona o por un medio privado."}</small></label>
+      ${c ? `<label class="chk"><input type="checkbox" name="active" ${c.active ? "checked" : ""}>Puede entrar al panel</label>` : ""}
+      <p class="err" role="alert"></p><div class="two"><button class="btn">Guardar</button><button class="btn line" type="button" id="cancel">Cancelar</button></div></form>`);
+    const f = $("f"), el = f.elements, err = f.querySelector(".err"), btn = f.querySelector(".btn");
+    $("cancel").onclick = () => dlg.close();
+    f.onsubmit = async e => {
+      e.preventDefault(); err.textContent = ""; btn.disabled = true; btn.textContent = "Guardando…";
+      try {
+        await A.staff(c ? "update" : "create", { id: c?.user_id, name: el.name.value.trim(), email: el.email.value.trim().toLowerCase(), password: el.password.value, active: c ? el.active.checked : true });
+        dlg.close(); toast("Colaborador guardado"); await open("collaborators");
+      } catch (x) { err.textContent = x.message; } finally { btn.disabled = false; btn.textContent = "Guardar"; }
+    };
+  }
+
+  // ---------- Auditoría ----------
+  const ACTIONS = { crear: "Creó", modificar: "Modificó", eliminar: "Eliminó" };
+  const LABELS = { title: "Título o nombre", active: "Visible o con acceso", sort: "Orden", available: "Disponible", email: "Correo", password_changed_at: "Contraseña cambiada",
+    logo_url: "Logo", country_code: "Código de país", whatsapp: "WhatsApp", address: "Dirección", currency: "Moneda", hours: "Horarios", hero_title: "Título de portada", hero_text: "Texto de portada",
+    hero_image: "Imagen de portada", about_title: "Título sobre la barbería", about_text: "Descripción de la barbería", about_image: "Imagen de la barbería", name: "Nombre" };
+  for (const T of Object.values(TABS)) for (const f of T.f || []) LABELS[f.k] ??= f.l.replace(" (opcional)", "");
+  const when = new Intl.DateTimeFormat("es", { timeZone: window.CONFIG.timezone, day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+  const shown = (k, v) => {
+    if (v == null || v === "") return "(vacío)";
+    if (k === "hours" && Array.isArray(v)) return v.map((h, d) => `${DAYS[d].slice(0, 3)} ${h.closed ? "cerrado" : h.open + "–" + h.close}`).join(", ");
+    if (k === "kind") return KINDS[v] || v;
+    if (k === "password_changed_at") return when.format(new Date(v));
+    return v === true ? "Sí" : v === false ? "No" : typeof v === "object" ? JSON.stringify(v) : String(v);
+  };
+  const details = r => Object.entries(r.changes).map(([k, v]) => `${LABELS[k] || k}: ${r.action === "modificar" ? `${shown(k, v.antes)} → ${shown(k, v.despues)}` : shown(k, v)}`);
+
+  function audit() {
+    const today = DB.now().date, d = new Date(today + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - 29);
+    const pick = (id, l, o) => `<label>${l}<select id="${id}"><option value="">Todos</option>${o.map(([v, n]) => `<option value="${esc(v)}">${esc(n)}</option>`).join("")}</select></label>`;
+    $("view").innerHTML = `<div class="filters"><label>Desde<input type="date" id="a-from" value="${d.toISOString().slice(0, 10)}" max="${today}"></label><label>Hasta<input type="date" id="a-to" value="${today}" max="${today}"></label>
+      ${pick("a-who", "Usuario", [])}${pick("a-act", "Acción", Object.entries(ACTIONS))}${pick("a-sec", "Sección", Object.entries(TABS).filter(([k]) => k !== "audit").map(([k, T]) => [k, T.n]))}</div>
+      <div class="two noprint"><button class="btn" type="button" id="a-csv">Descargar para Excel</button><button class="btn line" type="button" id="a-print">Imprimir o guardar PDF</button></div>
+      <p id="a-sum" class="sum" role="status"></p><div id="a-list"></div>`;
+    let all = [], L = [], turn = 0;
+    const draw = limit => {
+      L = all.filter(r => (!$("a-who").value || r.actor === $("a-who").value) && (!$("a-act").value || r.action === $("a-act").value) && (!$("a-sec").value || r.section === $("a-sec").value));
+      const n = a => L.filter(r => r.action === a).length;
+      $("a-sum").textContent = `Del ${dmy($("a-from").value)} al ${dmy($("a-to").value)}: ${L.length} cambios · ${n("crear")} creados · ${n("modificar")} modificados · ${n("eliminar")} eliminados`;
+      const cut = limit ? L.slice(0, limit) : L;
+      $("a-list").innerHTML = cut.map(r => `<article class="log"><p><b>${esc(r.actor)}</b> <small>${esc(r.actor_role)} · ${esc(when.format(new Date(r.at)))}</small></p>
+        <p>${ACTIONS[r.action] || esc(r.action)} en ${esc(TABS[r.section]?.n || r.section)}: <b>${esc(r.label)}</b></p>
+        <ul>${details(r).map(t => `<li>${esc(t)}</li>`).join("")}</ul></article>`).join("") + (cut.length < L.length ? `<button class="btn line noprint" type="button" id="a-all">Mostrar los ${L.length}</button>` : "") || "<p>No hay cambios con estos filtros.</p>";
+      if ($("a-all")) $("a-all").onclick = () => draw();
+      $("a-csv").disabled = $("a-print").disabled = !L.length;
+    };
+    const fetchLog = async () => {
+      const from = $("a-from").value, to = $("a-to").value, mine = ++turn;
+      all = []; $("a-list").innerHTML = ""; $("a-csv").disabled = $("a-print").disabled = true;
+      if (!from || !to || from > to) return void ($("a-sum").textContent = "Revisa las fechas: «Desde» debe ser anterior o igual a «Hasta».");
+      $("a-sum").textContent = "Cargando…";
+      try {
+        const got = await A.audit(from, to);
+        if (mine !== turn || !$("a-list")) return;
+        all = got;
+        const w = $("a-who").value, people = [...new Set(all.map(r => r.actor))].sort();
+        $("a-who").innerHTML = `<option value="">Todos</option>` + people.map(p => `<option ${p === w ? "selected" : ""}>${esc(p)}</option>`).join("");
+        draw(200);
+      } catch (e) { if (mine === turn && $("a-sum")) $("a-sum").textContent = e.message; }
+    };
+    $("a-from").onchange = $("a-to").onchange = fetchLog;
+    for (const id of ["a-who", "a-act", "a-sec"]) $(id).onchange = () => draw(200);
+    $("a-print").onclick = () => { draw(); window.print(); };
+    $("a-csv").onclick = () => {
+      // El apóstrofo evita que Excel ejecute como fórmula un texto que empiece con = + - @
+      const cell = v => `"${String(v).replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""')}"`;
+      const table = [["Fecha", "Usuario", "Rol", "Acción", "Sección", "Elemento", "Detalle"],
+        ...L.map(r => [when.format(new Date(r.at)), r.actor, r.actor_role, r.action, TABS[r.section]?.n || r.section, r.label, details(r).join(" | ")])].map(x => x.map(cell).join("\t")).join("\r\n");
+      // UTF-16 con tabulaciones: Excel separa bien las columnas y conserva las tildes en cualquier país
+      const u = new Uint16Array(table.length + 1); u[0] = 0xFEFF;
+      for (let i = 0; i < table.length; i++) u[i + 1] = table.charCodeAt(i);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([u], { type: "text/csv" }));
+      a.download = `auditoria-${$("a-from").value}-a-${$("a-to").value}.csv`; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    };
+    fetchLog();
+  }
+
   // ---------- Navegación ----------
   async function open(t) {
     tab = t; const T = TABS[t];
     $("title").textContent = T.n;
-    $("add").hidden = !T.f; if (T.f) $("add").textContent = `Añadir ${T.one}`;
+    $("add").hidden = !T.one; if (T.one) $("add").textContent = `Añadir ${T.one}`;
     document.querySelectorAll("#tabs button").forEach(b => {
       if (b.dataset.t !== t) return b.removeAttribute("aria-current");
       b.setAttribute("aria-current", "page");
       b.parentElement.scrollLeft = b.offsetLeft - b.parentElement.offsetLeft - 40; // visible en móvil
     });
     try {
-      const got = await (t === "settings" ? A.settings() : t === "customers" ? Promise.all([A.customers(), A.list("posts")]) : A.list(t));
+      const got = await (T.load ? T.load() : A.list(t));
       if (tab !== t) return; // el usuario ya cambió de sección
-      if (t === "settings") { S = got; settings(); }
-      else if (t === "customers") { [people, rows] = got; customers(); }
+      if (T.show) T.show(got);
       else { rows = got; list(); }
     } catch (e) { if (tab === t) $("view").innerHTML = `<p class="err" style="padding:24px 0">${esc(e.message)}</p>`; }
   }
-  $("tabs").innerHTML = Object.entries(TABS).map(([k, T]) => `<button type="button" data-t="${k}">${T.n}</button>`).join("");
   $("tabs").onclick = e => { const b = e.target.closest("button"); if (b) { $("view").innerHTML = ""; open(b.dataset.t); } };
-  $("add").onclick = () => edit(null);
+  $("add").onclick = () => tab === "collaborators" ? staffForm(null) : edit(null);
 
   async function start() {
     let s = null;
     try { s = await A.session(); } catch (e) { toast(e.message); }
     $("login").hidden = !!s; $("app").hidden = !s;
     if (!s) return;
+    isAdmin = s.role === "admin";
+    $("tabs").innerHTML = Object.entries(TABS).filter(([k]) => allowed(k)).map(([k, T]) => `<button type="button" data-t="${k}">${T.n}</button>`).join("");
+    $("me").textContent = DB.demo ? "" : `${s.email} · ${s.role}`;
     $("demo").hidden = !DB.demo; $("out").hidden = DB.demo;
     try { S = await A.settings(); } catch (e) { toast(e.message); }
-    open(TABS[location.hash.slice(1)] ? location.hash.slice(1) : "posts");
+    const h = location.hash.slice(1);
+    open(allowed(h) ? h : "posts");
   }
   $("out").onclick = async () => { await A.signOut(); location.reload(); };
   $("f-login").onsubmit = async e => {
