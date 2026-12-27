@@ -94,3 +94,10 @@ dialog::backdrop{background:#000b}
 @media print{aside,.noprint,.demo,.filters,#toast{display:none!important}#app{display:block}#app>main{padding:0;max-width:none}body{background:#fff}}
 .quote{white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto;padding:12px 14px;background:#fff;border-left:4px solid var(--r)}
 progress{width:100%;height:10px;accent-color:var(--r)}
+/* Cortes */
+.rep{padding:22px 0;border-bottom:1px solid var(--w2);break-inside:avoid}
+.rep h2{margin-bottom:6px;overflow-wrap:anywhere}
+.tbl{width:100%;margin-top:12px;border-collapse:collapse}
+.tbl th,.tbl td{padding:9px 8px;text-align:right;border-bottom:1px solid var(--w2);font-variant-numeric:tabular-nums}
+.tbl th:first-child,.tbl td:first-child{text-align:left;padding-left:0;overflow-wrap:anywhere}
+.tbl th{font-size:14px;font-weight:600;color:#5a5147}

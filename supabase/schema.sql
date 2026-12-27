@@ -311,7 +311,7 @@ declare
   r jsonb := coalesce(n, o);
   -- La función "staff" actúa con la clave del servidor e indica quién lo pidió en updated_by
   v_actor uuid := coalesce(auth.uid(), (r ->> 'updated_by')::uuid);
-  v_hidden text[] := array['id', 'user_id', 'created_at', 'updated_by'];
+  v_hidden text[] := array['id', 'user_id', 'created_at', 'updated_by', 'created_by', 'barber_id', 'service_id'];
   v_label text;
   v_changes jsonb;
 begin
@@ -319,6 +319,7 @@ begin
     when 'settings' then 'Configuración'
     when 'collaborators' then (r ->> 'name') || ' (' || (r ->> 'email') || ')'
     when 'customers' then 'Celular terminado en ' || right(r ->> 'phone', 3)
+    when 'cuts' then (r ->> 'service') || ' · ' || (r ->> 'barber')
     else r ->> 'title' end;
   if tg_table_name = 'customers' then
     v_changes := '{}'; -- no se copian datos personales de quien pidió borrarse
@@ -606,6 +607,57 @@ grant execute on function public.customers_list(), public.customer_reset_pin(uui
 revoke all on public.customers, public.rate_hits from anon, authenticated;
 grant delete, select (id) on public.customers to authenticated;
 alter table public.rate_hits enable row level security;
+
+-- =====================================================================
+--  CORTES REALIZADOS
+--  Guarda el nombre del barbero y del servicio en ese momento: el historial
+--  no cambia si luego se editan, se suben de precio o se eliminan.
+-- =====================================================================
+create table if not exists public.cuts (
+  id bigint generated always as identity primary key,
+  day date not null default public.today_local(),
+  barber_id uuid not null,
+  barber text not null,
+  service_id uuid not null,
+  service text not null,
+  price numeric(10,2) not null check (price >= 0),
+  created_by uuid,
+  created_at timestamptz not null default now()
+);
+create index if not exists cuts_day_idx on public.cuts (day, id);
+
+create or replace function public.set_cut() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  select title into new.barber from public.barbers where id = new.barber_id;
+  select title into new.service from public.services where id = new.service_id;
+  if new.barber is null or new.service is null then raise exception 'El barbero o el servicio no existe'; end if;
+  -- Solo el administrador puede anotar cortes de días anteriores
+  if new.day is null or not public.is_admin() then new.day := public.today_local(); end if;
+  if new.day > public.today_local() then raise exception 'La fecha no puede ser futura'; end if;
+  new.created_by := auth.uid();
+  new.created_at := now();
+  return new;
+end $$;
+revoke execute on function public.set_cut() from public, anon, authenticated;
+drop trigger if exists set_cut on public.cuts;
+create trigger set_cut before insert on public.cuts for each row execute function public.set_cut();
+drop trigger if exists audit_row on public.cuts;
+create trigger audit_row after insert or update or delete on public.cuts for each row execute function public.audit_row();
+
+revoke all on public.cuts from anon, authenticated;
+grant select, delete, insert (day, barber_id, service_id, price) on public.cuts to authenticated;
+alter table public.cuts enable row level security;
+drop policy if exists "admin gestiona" on public.cuts;
+create policy "admin gestiona" on public.cuts for all to authenticated
+  using ((select public.is_admin())) with check ((select public.is_admin()));
+-- El colaborador registra, y solo ve lo que él anotó hoy
+drop policy if exists "colaborador crea" on public.cuts;
+create policy "colaborador crea" on public.cuts for insert to authenticated
+  with check ((select public.my_role()) = 'colaborador');
+drop policy if exists "colaborador ve" on public.cuts;
+create policy "colaborador ve" on public.cuts for select to authenticated
+  using ((select public.my_role()) = 'colaborador' and created_by = (select auth.uid()) and day = (select public.today_local()));
 
 -- =====================================================================
 --  ÚLTIMO PASO: convertirte en administrador

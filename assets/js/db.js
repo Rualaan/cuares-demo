@@ -137,7 +137,7 @@
     };
     // Misma información que guarda audit_row() en la base real
     const log = (d, action, section, label, before, after) => {
-      const keys = Object.keys({ ...before, ...after }).filter(k => !["id", "user_id", "created_at"].includes(k)), changes = {};
+      const keys = Object.keys({ ...before, ...after }).filter(k => !["id", "user_id", "created_at", "barber_id", "service_id"].includes(k)), changes = {};
       for (const k of keys) {
         if (action !== "modificar") changes[k] = (after || before)[k];
         else if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) changes[k] = { antes: before[k], despues: after[k] };
@@ -195,7 +195,7 @@
         async remove(t, id) {
           const d = read(), old = d[t].find(r => r.id === id); if (!old) return;
           d[t] = d[t].filter(r => r.id !== id);
-          log(d, "eliminar", t, t === "customers" ? `Celular terminado en ${old.phone.slice(-3)}` : old.title, t === "customers" ? {} : old);
+          log(d, "eliminar", t, t === "customers" ? `Celular terminado en ${old.phone.slice(-3)}` : old.title ?? `${old.service} · ${old.barber}`, t === "customers" ? {} : old);
           write(d);
         },
         async settings() { return withDefaults(read().settings); },
@@ -217,6 +217,12 @@
           return new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(blob); });
         },
         async dropImage() {},
+        async cuts(from, to) { return (read().cuts || []).filter(c => c.day >= from && c.day <= to).sort((a, b) => b.day.localeCompare(a.day) || b.created_at.localeCompare(a.created_at)); },
+        async addCut(c) {
+          const d = read(), name = (t, id) => d[t].find(r => r.id === id).title;
+          const row = { id: uid(), ...c, barber: name("barbers", c.barber_id), service: name("services", c.service_id), created_at: new Date().toISOString() };
+          (d.cuts ||= []).push(row); log(d, "crear", "cuts", `${row.service} · ${row.barber}`, null, row); write(d);
+        },
         async customers() { return read().customers; },
         async updateCustomer(id, v) {
           const d = read(), c = d.customers.find(x => x.id === id), old = { ...c };
@@ -345,6 +351,8 @@
           const i = (url || "").indexOf("/object/public/media/");
           if (i > 0) await sb.storage.from("media").remove([url.slice(i + 21)]);
         },
+        cuts: (from, to) => paged(() => sb.from("cuts").select("id,day,barber_id,barber,service,price,created_at").gte("day", from).lte("day", to).order("day", { ascending: false }).order("id", { ascending: false })),
+        addCut: c => run(sb.from("cuts").insert(c)),
         customers: () => run(sb.rpc("customers_list")), // queda anotado en la auditoría
         async updateCustomer(id, v) {
           const r = await run(sb.rpc("customer_update", { p_id: id, p_phone: v.phone, p_birth: v.birth_date, p_promos: v.promos, p_active: v.active }));

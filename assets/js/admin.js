@@ -7,6 +7,7 @@
   const title = { k: "title", l: "Título", max: 120, req: true }, desc = { k: "description", l: "Descripción", t: "area" }, image = { k: "image_url", l: "Imagen", t: "img" };
   // Cada sección se describe aquí; la lista y el formulario se generan solos
   const TABS = {
+    cuts: { n: "Cortes", one: "corte", load: () => Promise.all([A.list("barbers"), A.list("services")]), show: got => { [team, menu] = got; cuts(); } },
     posts: { n: "Publicaciones", one: "publicación", f: [
       { k: "kind", l: "Tipo", t: "sel", o: KINDS, help: "Los regalos de cumpleaños solo los ve el cliente que cumple años ese día." }, title, desc, image,
       { k: "starts_on", l: "Mostrar desde (opcional)", t: "date" }, { k: "ends_on", l: "Mostrar hasta (opcional)", t: "date" }],
@@ -26,7 +27,7 @@
   };
   let isAdmin = false;
   const allowed = t => TABS[t] && (isAdmin || !TABS[t].admin);
-  let tab = "posts", rows = [], S = {}, people = [];
+  let tab = "posts", rows = [], S = {}, people = [], team = [], menu = [];
   const dmy = d => d.split("-").reverse().join("/");
   let timer;
   const toast = t => { const e = $("toast"); e.textContent = t; e.classList.add("on"); clearTimeout(timer); timer = setTimeout(() => e.classList.remove("on"), 3500); };
@@ -120,6 +121,111 @@
     } else await attempt(() => A.save(t, { id: r.id, [a]: !r[a] }), "Cambio publicado");
     open(t);
   });
+
+  // El apóstrofo evita que Excel ejecute como fórmula un texto que empiece con = + - @
+  function excel(name, rows) {
+    const cell = v => `"${String(v).replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""')}"`;
+    const table = rows.map(x => x.map(cell).join("\t")).join("\r\n");
+    // UTF-16 con tabulaciones: Excel separa bien las columnas y conserva las tildes en cualquier país
+    const u = new Uint16Array(table.length + 1); u[0] = 0xFEFF;
+    for (let i = 0; i < table.length; i++) u[i + 1] = table.charCodeAt(i);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([u], { type: "text/csv" }));
+    a.download = `${name}.csv`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+
+  // ---------- Cortes ----------
+  const soles = n => money(n, S.currency), count = n => `${n} ${n === 1 ? "corte" : "cortes"}`;
+  const income = L => L.reduce((a, c) => a + Number(c.price), 0);
+  const groupBy = (L, key) => { const m = new Map(); for (const c of L) { const k = key(c); m.has(k) ? m.get(k).push(c) : m.set(k, [c]); } return [...m.values()].sort((a, b) => income(b) - income(a) || b.length - a.length); };
+  const byType = L => `<table class="tbl"><thead><tr><th>Tipo de corte</th><th>Cantidad</th><th>Ingresos</th></tr></thead><tbody>${groupBy(L, c => c.service).map(g => `<tr><td>${esc(g[0].service)}</td><td>${g.length}</td><td>${esc(soles(income(g)))}</td></tr>`).join("")}</tbody></table>`;
+  // El nombre actual del barbero, o el que tenía si ya se eliminó
+  const nameOf = c => team.find(b => b.id === c.barber_id)?.title || c.barber;
+  const cutRow = c => `<div class="rowi noimg"><div class="inf"><h3>${esc(c.service)}</h3><p>${esc(nameOf(c))} · ${esc(soles(c.price))} · ${esc(dmy(c.day))}</p></div>${isAdmin ? `<div class="acts noprint"><button type="button" class="del" data-cut="${esc(c.id)}">Eliminar</button></div>` : ""}</div>`;
+  const period = { k: "today", from: "", to: "", who: "" }; // se conserva al registrar o eliminar
+  function range(k) {
+    const t = DB.now().date, d = new Date(t + "T12:00:00Z"), iso = x => x.toISOString().slice(0, 10), y = d.getUTCFullYear(), m = d.getUTCMonth();
+    if (k === "week") { d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7); return [iso(d), t]; } // desde el lunes
+    if (k === "month") return [t.slice(0, 8) + "01", t];
+    if (k === "last") return [iso(new Date(Date.UTC(y, m - 1, 1))), iso(new Date(Date.UTC(y, m, 0)))];
+    return [t, t];
+  }
+  function cuts() {
+    const today = DB.now().date;
+    if (!isAdmin) {
+      $("view").innerHTML = `<p style="padding:14px 0">Anota cada corte al terminarlo. Aquí ves los que registraste hoy. Si te equivocas, avisa al administrador para que lo elimine.</p><p id="c-sum" class="sum" role="status">Cargando…</p><div id="c-list"></div>`;
+      return void A.cuts(today, today).then(L => {
+        if (!$("c-list")) return;
+        $("c-sum").textContent = `Hoy registraste ${count(L.length)}`; $("c-list").innerHTML = L.map(cutRow).join("");
+      }).catch(e => { if ($("c-sum")) $("c-sum").textContent = e.message; });
+    }
+    $("view").innerHTML = `<div class="filters"><label>Periodo<select id="c-per"><option value="today">Hoy</option><option value="week">Esta semana</option><option value="month">Este mes</option><option value="last">Mes pasado</option><option value="custom">Elegir fechas</option></select></label>
+      <label>Desde<input type="date" id="c-from" max="${today}"></label><label>Hasta<input type="date" id="c-to" max="${today}"></label><label>Barbero<select id="c-who"></select></label></div>
+      <div class="two noprint"><button class="btn line" type="button" id="c-csv">Descargar para Excel</button><button class="btn line" type="button" id="c-print">Imprimir o guardar PDF</button></div>
+      <p id="c-sum" class="sum" role="status"></p><div id="c-report"></div>`;
+    let all = [], L = [], turn = 0;
+    const draw = full => {
+      L = all.filter(c => !period.who || c.barber_id === period.who);
+      const groups = groupBy(L, c => c.barber_id), cut = full ? L : L.slice(0, 100);
+      $("c-sum").textContent = `Del ${dmy(period.from)} al ${dmy(period.to)}: ${count(L.length)} · ${soles(income(L))} de ingresos`;
+      $("c-csv").disabled = $("c-print").disabled = !L.length;
+      $("c-report").innerHTML = !L.length ? `<p class="empty">No hay cortes en este periodo. Usa «Añadir corte» para registrar uno.</p>` :
+        groups.map(g => `<section class="rep"><h2>${esc(nameOf(g[0]))}</h2><p><b>${count(g.length)}</b> · <b>${esc(soles(income(g)))}</b> de ingresos</p>${byType(g)}</section>`).join("") +
+        (groups.length > 1 ? `<section class="rep"><h2>Todos los barberos</h2><p><b>${count(L.length)}</b> · <b>${esc(soles(income(L)))}</b> de ingresos</p>${byType(L)}</section>` : "") +
+        `<h2 style="padding-top:28px">Detalle</h2>${cut.map(cutRow).join("")}${cut.length < L.length ? `<button class="btn line noprint" type="button" id="c-all" style="margin-top:14px">Mostrar los ${L.length}</button>` : ""}`;
+      if ($("c-all")) $("c-all").onclick = () => draw(true);
+    };
+    const load = async () => {
+      const mine = ++turn;
+      all = []; $("c-report").innerHTML = ""; $("c-csv").disabled = $("c-print").disabled = true;
+      if (!period.from || !period.to || period.from > period.to) return void ($("c-sum").textContent = "Revisa las fechas: «Desde» debe ser anterior o igual a «Hasta».");
+      $("c-sum").textContent = "Cargando…";
+      try {
+        const got = await A.cuts(period.from, period.to);
+        if (mine !== turn || !$("c-report")) return;
+        all = got;
+        const opts = new Map([...team.map(b => [b.id, b.title]), ...all.map(c => [c.barber_id, nameOf(c)])]);
+        if (!opts.has(period.who)) period.who = "";
+        $("c-who").innerHTML = `<option value="">Todos</option>` + [...opts].map(([id, n]) => `<option value="${esc(id)}" ${id === period.who ? "selected" : ""}>${esc(n)}</option>`).join("");
+        draw();
+      } catch (e) { if (mine === turn && $("c-sum")) $("c-sum").textContent = e.message; }
+    };
+    const pick = k => { period.k = k; if (k !== "custom") [period.from, period.to] = range(k); $("c-per").value = k; $("c-from").value = period.from; $("c-to").value = period.to; load(); };
+    $("c-per").onchange = e => pick(e.target.value);
+    $("c-from").onchange = $("c-to").onchange = () => { period.from = $("c-from").value; period.to = $("c-to").value; pick("custom"); };
+    $("c-who").onchange = e => { period.who = e.target.value; draw(); };
+    $("c-print").onclick = () => { draw(true); window.print(); };
+    $("c-csv").onclick = () => excel(`cortes-${period.from}-a-${period.to}`, [["Fecha", "Barbero", "Tipo de corte", "Precio"], ...L.map(c => [dmy(c.day), nameOf(c), c.service, Number(c.price).toFixed(2)])]);
+    $("c-report").onclick = e => {
+      const b = e.target.closest("[data-cut]"); if (!b) return;
+      const c = all.find(x => String(x.id) === b.dataset.cut);
+      confirmDelete(`${c.service} de ${nameOf(c)} (${soles(c.price)})`, () => A.remove("cuts", c.id));
+    };
+    pick(period.k);
+  }
+  let lastBarber = ""; // para anotar varios cortes seguidos del mismo barbero
+  function cutForm() {
+    const T = team.filter(b => b.active), M = menu.filter(s => s.active), today = DB.now().date;
+    if (!T.length || !M.length) return toast("Primero añade al menos un barbero y un servicio visibles.");
+    const opts = (L, sel, text) => `<option value="">Elige…</option>` + L.map(r => `<option value="${esc(r.id)}" ${r.id === sel ? "selected" : ""}>${esc(text(r))}</option>`).join("");
+    modal("Añadir corte", `<form id="f"><label>Barbero<select name="barber" required>${opts(T, lastBarber, r => r.title)}</select></label>
+      <label>Tipo de corte<select name="service" required>${opts(M, "", r => r.title)}</select><small>Son los de la sección Servicios.</small></label>
+      <label>Precio cobrado (${esc(S.currency)})<input name="price" type="number" min="0" max="99999999" step="0.01" inputmode="decimal" required><small>Se llena con el precio del servicio. Cámbialo si cobraste otro monto.</small></label>
+      ${isAdmin ? `<label>Fecha<input name="day" type="date" max="${today}" value="${today}" required></label>` : ""}
+      <p class="err" role="alert"></p><div class="two"><button class="btn">Guardar</button><button class="btn line" type="button" id="cancel">Cancelar</button></div></form>`);
+    const f = $("f"), el = f.elements, btn = f.querySelector(".btn");
+    el.service.onchange = () => { el.price.value = M.find(s => s.id === el.service.value)?.price ?? ""; };
+    $("cancel").onclick = () => dlg.close();
+    f.onsubmit = async e => {
+      e.preventDefault(); f.querySelector(".err").textContent = ""; btn.disabled = true;
+      try {
+        await A.addCut({ barber_id: el.barber.value, service_id: el.service.value, price: Number(el.price.value), day: isAdmin ? el.day.value : today });
+        lastBarber = el.barber.value;
+        dlg.close(); toast("Corte registrado"); if (tab === "cuts") cuts();
+      } catch (x) { f.querySelector(".err").textContent = x.message; } finally { btn.disabled = false; }
+    };
+  }
 
   // ---------- Clientes ----------
   // Recuerda en este navegador, durante 30 días, a quién se le abrió cada mensaje. Solo guarda ids, no datos personales.
@@ -320,12 +426,13 @@
   const ACTIONS = { crear: "Creó", modificar: "Modificó", eliminar: "Eliminó", consultar: "Consultó" };
   const LABELS = { title: "Título o nombre", active: "Visible o con acceso", sort: "Orden", available: "Disponible", email: "Correo", password_changed_at: "Contraseña cambiada",
     logo_url: "Logo", country_code: "Código de país", whatsapp: "WhatsApp", address: "Dirección", currency: "Moneda", hours: "Horarios", hero_title: "Título de portada", hero_text: "Texto de portada",
-    hero_image: "Imagen de portada", about_title: "Título sobre la barbería", about_text: "Descripción de la barbería", about_image: "Imagen de la barbería", name: "Nombre", phone: "Celular", birth_date: "Fecha de nacimiento", promos: "Acepta promociones" };
+    hero_image: "Imagen de portada", about_title: "Título sobre la barbería", about_text: "Descripción de la barbería", about_image: "Imagen de la barbería", name: "Nombre", phone: "Celular", birth_date: "Fecha de nacimiento", promos: "Acepta promociones", barber: "Barbero", service: "Tipo de corte", day: "Fecha" };
   for (const T of Object.values(TABS)) for (const f of T.f || []) LABELS[f.k] ??= f.l.replace(" (opcional)", "");
   const when = new Intl.DateTimeFormat("es", { timeZone: window.CONFIG.timezone, day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
   const shown = (k, v) => {
     if (v == null || v === "") return "(vacío)";
     if (k === "hours" && Array.isArray(v)) return v.map((h, d) => `${DAYS[d].slice(0, 3)} ${h.closed ? "cerrado" : h.open + "–" + h.close}`).join(", ");
+    if (k === "day") return dmy(v);
     if (k === "kind") return KINDS[v] || v;
     if (k === "password_changed_at") return when.format(new Date(v));
     return v === true ? "Sí" : v === false ? "No" : typeof v === "object" ? JSON.stringify(v) : String(v);
@@ -368,19 +475,8 @@
     $("a-from").onchange = $("a-to").onchange = fetchLog;
     for (const id of ["a-who", "a-act", "a-sec"]) $(id).onchange = () => draw(200);
     $("a-print").onclick = () => { draw(); window.print(); };
-    $("a-csv").onclick = () => {
-      // El apóstrofo evita que Excel ejecute como fórmula un texto que empiece con = + - @
-      const cell = v => `"${String(v).replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""')}"`;
-      const table = [["Fecha", "Usuario", "Rol", "Acción", "Sección", "Elemento", "Detalle"],
-        ...L.map(r => [when.format(new Date(r.at)), r.actor, r.actor_role, r.action, TABS[r.section]?.n || r.section, r.label, details(r).join(" | ")])].map(x => x.map(cell).join("\t")).join("\r\n");
-      // UTF-16 con tabulaciones: Excel separa bien las columnas y conserva las tildes en cualquier país
-      const u = new Uint16Array(table.length + 1); u[0] = 0xFEFF;
-      for (let i = 0; i < table.length; i++) u[i + 1] = table.charCodeAt(i);
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([u], { type: "text/csv" }));
-      a.download = `auditoria-${$("a-from").value}-a-${$("a-to").value}.csv`; a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    };
+    $("a-csv").onclick = () => excel(`auditoria-${$("a-from").value}-a-${$("a-to").value}`, [["Fecha", "Usuario", "Rol", "Acción", "Sección", "Elemento", "Detalle"],
+      ...L.map(r => [when.format(new Date(r.at)), r.actor, r.actor_role, r.action, TABS[r.section]?.n || r.section, r.label, details(r).join(" | ")])]);
     fetchLog();
   }
 
@@ -402,7 +498,7 @@
     } catch (e) { if (tab === t) $("view").innerHTML = `<p class="err" style="padding:24px 0">${esc(e.message)}</p>`; }
   }
   $("tabs").onclick = e => { const b = e.target.closest("button"); if (b) { $("view").innerHTML = ""; open(b.dataset.t); } };
-  $("add").onclick = () => tab === "collaborators" ? staffForm(null) : edit(null);
+  $("add").onclick = () => tab === "collaborators" ? staffForm(null) : tab === "cuts" ? cutForm() : edit(null);
 
   async function start() {
     let s = null;

@@ -57,6 +57,8 @@ Hay dos tipos de usuario:
 |---|---|---|
 | Crear, editar, ordenar y ocultar contenido | Sí | Sí |
 | Eliminar contenido | Sí | No |
+| Registrar cortes | Sí, de cualquier fecha | Sí, solo de hoy |
+| Ver el reporte de ingresos y eliminar cortes | Sí | No |
 | Clientes, Configuración, Colaboradores y Auditoría | Sí | No |
 
 ## 3. Manejar el contenido
@@ -86,6 +88,20 @@ Los cambios se publican al instante. Si dudas entre eliminar y ocultar, oculta. 
 - **Servicios.** Precio y duración en minutos. No llevan foto.
 - **Barberos.** Si alguien falta, cambia **Disponible** a «No disponible»: sigue en la web, pero no se puede reservar con esa persona.
 - **Galería.** Cada imagen necesita título y foto.
+
+### Cortes e ingresos
+
+En **Cortes** se anota cada trabajo terminado. Las reservas de WhatsApp no se cuentan solas: solo suma lo que se registra aquí.
+
+1. Pulsa **Añadir corte**.
+2. Elige el barbero y el tipo de corte (salen de Barberos y Servicios).
+3. Revisa el precio cobrado y pulsa **Guardar**.
+
+El administrador ve, por barbero, cuántos cortes hizo, de qué tipo y cuánto ingresó. Puede elegir hoy, esta semana, este mes, el mes pasado u otras fechas, filtrar por barbero, y descargar para Excel o imprimir.
+
+- Si cambias el precio de un servicio, los cortes ya registrados conservan el suyo.
+- Para corregir un corte, elimínalo y anótalo otra vez. Queda en la Auditoría.
+- Son ingresos por cortes: no incluyen la venta de productos ni descuentan gastos o comisiones.
 
 **Fotos:** usa JPG, PNG o WebP. El tamaño se reduce automáticamente.
 
@@ -317,6 +333,7 @@ Un administrador nuevo debe entrar y vincular su aplicación cuanto antes: hasta
 | `rate_hits` | Uso reciente, para los límites. La IP se guarda como huella cifrada y se borra en un máximo de dos días. |
 | `admins` | Administradores |
 | `collaborators` | Colaboradores y si tienen acceso |
+| `cuts` | Cortes realizados: fecha, barbero, tipo y precio cobrado |
 | `audit_log` | Historial de cambios. La web solo puede leerlo, y solo un administrador. |
 | `site_version` | Avisa a las páginas abiertas de que hay cambios |
 
@@ -338,7 +355,7 @@ En el plan gratuito, Supabase pausa los proyectos con poca actividad durante 7 d
 
 El código ya tiene historial en GitHub, pero **los datos no están ahí**. Una vez por semana, y antes de cualquier cambio en la base:
 
-1. En **Table Editor**, exporta a CSV `settings`, `customers`, `audit_log` y las cinco tablas de contenido.
+1. En **Table Editor**, exporta a CSV `settings`, `customers`, `cuts`, `audit_log` y las cinco tablas de contenido.
 2. Descarga las imágenes de **Storage > media**.
 3. Guarda todo en un lugar privado, fuera de la carpeta del proyecto. El archivo de clientes contiene datos personales: ponle contraseña y borra las copias de más de 90 días.
 
