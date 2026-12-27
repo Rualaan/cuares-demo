@@ -403,6 +403,7 @@ create policy "colaborador sube media" on storage.objects for insert to authenti
 alter table public.customers drop column if exists dni;
 alter table public.customers drop column if exists name;
 alter table public.customers add column if not exists pin_hash text;
+alter table public.customers add column if not exists active boolean not null default true; -- false = suspendida
 alter table public.customers add column if not exists policy_version text not null default '';
 alter table public.customers add column if not exists last_login_at timestamptz not null default now();
 drop function if exists public.customer_register(text, text, date, boolean, boolean);
@@ -481,6 +482,9 @@ begin
   if c.pin_hash is null or v_hash <> c.pin_hash then
     return jsonb_build_object('ok', false, 'error', 'El celular o el PIN no son correctos.');
   end if;
+  if not c.active then
+    return jsonb_build_object('ok', false, 'error', 'Tu cuenta está suspendida. Escríbenos por WhatsApp.');
+  end if;
   update public.customers set last_login_at = now() where id = c.id;
   delete from public.rate_hits where key in ('login-phone:' || p_phone, 'login-phone-day:' || p_phone);
   return jsonb_build_object('ok', true, 'token', public.new_customer_session(c.id));
@@ -529,6 +533,44 @@ begin
   return v_pin;
 end $$;
 
+-- El administrador corrige los datos de una cuenta o la suspende.
+-- Las promociones solo se pueden quitar: aceptarlas le corresponde al cliente.
+create or replace function public.customer_update(p_id uuid, p_phone text, p_birth date, p_promos boolean, p_active boolean) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare c public.customers; n public.customers; v_changes jsonb := '{}';
+begin
+  if not public.is_admin() then raise exception 'Sin permiso' using errcode = '42501'; end if;
+  select * into c from public.customers where id = p_id for update;
+  if c.id is null then return jsonb_build_object('ok', false, 'error', 'Esa cuenta ya no existe.'); end if;
+  if p_phone is null or p_phone !~ '^9[0-9]{8}$' then
+    return jsonb_build_object('ok', false, 'error', 'El celular debe tener 9 números y empezar con 9.');
+  end if;
+  if p_birth is null or p_birth <= '1900-01-01' or p_birth > (public.today_local() - interval '18 years')::date then
+    return jsonb_build_object('ok', false, 'error', 'Revisa la fecha de nacimiento: las cuentas son solo para mayores de 18 años.');
+  end if;
+  begin
+    update public.customers set phone = p_phone, birth_date = p_birth,
+      promos = promos and coalesce(p_promos, false), active = coalesce(p_active, active)
+    where id = c.id returning * into n;
+  exception when unique_violation then
+    return jsonb_build_object('ok', false, 'error', 'Ya hay otra cuenta con ese celular.');
+  end;
+  if n.phone <> c.phone or not n.active then
+    delete from public.customer_sessions where customer_id = c.id;
+  end if;
+  -- La auditoría no copia el celular completo ni la fecha de nacimiento
+  if n.phone <> c.phone then v_changes := v_changes || jsonb_build_object('phone', jsonb_build_object('antes', 'terminado en ' || right(c.phone, 3), 'despues', 'terminado en ' || right(n.phone, 3))); end if;
+  if n.birth_date <> c.birth_date then v_changes := v_changes || '{"birth_date": {"antes": "dato anterior", "despues": "dato corregido"}}'; end if;
+  if n.promos <> c.promos then v_changes := v_changes || jsonb_build_object('promos', jsonb_build_object('antes', c.promos, 'despues', n.promos)); end if;
+  if n.active <> c.active then v_changes := v_changes || jsonb_build_object('active', jsonb_build_object('antes', c.active, 'despues', n.active)); end if;
+  if v_changes <> '{}' then
+    insert into public.audit_log (actor_id, actor, actor_role, action, section, row_id, label, changes)
+    values (auth.uid(), coalesce((select email from auth.users where id = auth.uid()), ''), 'admin', 'modificar', 'customers',
+            c.id::text, 'Celular terminado en ' || right(n.phone, 3), v_changes);
+  end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
 -- El panel lee los clientes por aquí para que cada consulta quede en la auditoría
 create or replace function public.customers_list() returns jsonb
 language plpgsql security definer set search_path = '' as $$
@@ -537,7 +579,8 @@ begin
   insert into public.audit_log (actor_id, actor, actor_role, action, section, label)
   values (auth.uid(), coalesce((select email from auth.users where id = auth.uid()), ''), 'admin', 'consultar', 'customers', 'Lista de clientes');
   return coalesce((select jsonb_agg(jsonb_build_object('id', c.id, 'phone', c.phone,
-    'birth_date', c.birth_date, 'promos', c.promos) order by c.created_at desc) from public.customers c), '[]'::jsonb);
+    'birth_date', c.birth_date, 'promos', c.promos, 'active', c.active,
+    'created_at', c.created_at, 'last_login_at', c.last_login_at) order by c.created_at desc) from public.customers c), '[]'::jsonb);
 end $$;
 
 -- Limpieza diaria: cuentas sin entrar en 24 meses, sesiones caducadas y datos temporales
@@ -552,11 +595,13 @@ select cron.schedule('limpiar-datos', '15 8 * * *', 'select public.purge_old()')
 
 revoke execute on function public.take_hit(text, int, int), public.pin_problem(text, date), public.customers_list(), public.purge_old(),
   public.customer_create(text, text, date, boolean, boolean, text), public.customer_login(text, text),
-  public.customer_change_pin(text, text, text), public.customer_reset_pin(uuid) from public, anon, authenticated;
+  public.customer_change_pin(text, text, text), public.customer_reset_pin(uuid),
+  public.customer_update(uuid, text, date, boolean, boolean) from public, anon, authenticated;
 grant execute on function public.take_hit(text, int, int), public.customer_login(text, text),
   public.customer_create(text, text, date, boolean, boolean, text) to service_role;
 grant execute on function public.customer_change_pin(text, text, text) to anon, authenticated;
-grant execute on function public.customers_list(), public.customer_reset_pin(uuid) to authenticated;
+grant execute on function public.customers_list(), public.customer_reset_pin(uuid),
+  public.customer_update(uuid, text, date, boolean, boolean) to authenticated;
 
 revoke all on public.customers, public.rate_hits from anon, authenticated;
 grant delete, select (id) on public.customers to authenticated;

@@ -91,7 +91,17 @@ Los cambios se publican al instante. Si dudas entre eliminar y ocultar, oculta. 
 
 ## 4. Clientes
 
-Puedes filtrar por quienes cumplen años hoy, este mes, aceptan promociones o todos, y buscar por celular. Cada consulta queda anotada en la Auditoría.
+Cada cliente muestra su celular, su fecha de nacimiento, cuándo se registró y cuándo entró por última vez.
+
+| Botón | Para qué sirve |
+|---|---|
+| **Editar** | Corregir el celular o la fecha de nacimiento, quitar las promociones o suspender la cuenta |
+| **Restablecer PIN** | Dar un PIN nuevo a quien olvidó el suyo |
+| **Eliminar** | Borrar la cuenta y sus datos. No se puede deshacer. |
+
+Para **suspender** una cuenta, pulsa **Editar** y desmarca «Puede entrar a su cuenta». Se cierran sus sesiones y deja de recibir mensajes desde el panel. Márcalo otra vez para reactivarla.
+
+Puedes filtrar por quienes cumplen años hoy, este mes, aceptan promociones, están suspendidos o todos, y buscar por celular. Cada consulta queda anotada en la Auditoría.
 
 **Enviar un saludo o una promoción:**
 
@@ -118,7 +128,7 @@ Puedes filtrar por quienes cumplen años hoy, este mes, aceptan promociones o to
 
 El PIN nuevo se muestra una sola vez. El cliente puede cambiarlo en «Mi cuenta». Queda anotado en la Auditoría, sin el PIN.
 
-**Si un cliente se equivocó en sus datos**, elimina su cuenta y pídele que se registre otra vez. Si pide que borres sus datos, usa **Eliminar**. Las cuentas que pasan 24 meses sin entrar se borran solas.
+**Si un cliente se equivocó en sus datos**, corrígelos con **Editar**. Antes de cambiar un celular, comprueba que la cuenta es de quien te escribe. Si pide que borres sus datos, usa **Eliminar**. Las cuentas que pasan 24 meses sin entrar se borran solas.
 
 ## 5. Configuración
 

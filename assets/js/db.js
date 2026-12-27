@@ -146,7 +146,7 @@
       const short = JSON.parse(JSON.stringify(changes, (k, v) => typeof v === "string" && v.startsWith("data:") ? "(imagen)" : v));
       d.audit = [{ id: Date.now() + Math.random(), at: new Date().toISOString(), day: now().date, actor: "Modo demo", actor_role: "admin", action, section, label, changes: short }, ...(d.audit || [])].slice(0, 500);
     };
-    const mine = () => { const t = store.get(TOKEN); return t && read().customers.find(c => c.id === t); };
+    const mine = () => { const t = store.get(TOKEN); return t && read().customers.find(c => c.id === t && c.active !== false); };
     return {
       async site() {
         const d = read(), out = { settings: withDefaults(d.settings) };
@@ -156,13 +156,14 @@
       onChange(cb) { addEventListener("storage", e => { if (e.key === KEY) cb(); }); },
       // En la demo el PIN queda en este navegador; en la base real solo se guarda su huella
       async login(phone, pin) {
-        const c = read().customers.find(x => x.phone === phone && x.pin === pin);
+        const d = read(), c = d.customers.find(x => x.phone === phone && x.pin === pin);
         if (!c) throw new Error("El celular o el PIN no son correctos.");
-        store.set(TOKEN, c.id);
+        if (c.active === false) throw new Error("Tu cuenta está suspendida. Escríbenos por WhatsApp.");
+        c.last_login_at = new Date().toISOString(); write(d); store.set(TOKEN, c.id);
       },
       async register(c) {
         if (!isAdult(c.birth)) throw new Error("Las cuentas son solo para mayores de 18 años.");
-        const d = read(), row = { id: uid(), phone: c.phone, pin: c.pin, birth_date: c.birth, promos: c.promos, created_at: new Date().toISOString() };
+        const d = read(), row = { id: uid(), phone: c.phone, pin: c.pin, birth_date: c.birth, promos: c.promos, active: true, created_at: new Date().toISOString(), last_login_at: new Date().toISOString() };
         if (d.customers.some(x => x.phone === c.phone)) throw new Error("Ese celular ya tiene una cuenta. Entra con tu PIN o pulsa «Olvidé mi PIN».");
         d.customers.push(row); write(d); store.set(TOKEN, row.id);
       },
@@ -217,6 +218,15 @@
         },
         async dropImage() {},
         async customers() { return read().customers; },
+        async updateCustomer(id, v) {
+          const d = read(), c = d.customers.find(x => x.id === id), old = { ...c };
+          if (!isAdult(v.birth_date)) throw new Error("Revisa la fecha de nacimiento: las cuentas son solo para mayores de 18 años.");
+          if (d.customers.some(x => x.phone === v.phone && x !== c)) throw new Error("Ya hay otra cuenta con ese celular.");
+          Object.assign(c, v, { promos: c.promos && v.promos });
+          if (JSON.stringify(old) === JSON.stringify(c)) return;
+          log(d, "modificar", "customers", `Celular terminado en ${c.phone.slice(-3)}`, { promos: old.promos, active: old.active !== false }, { promos: c.promos, active: c.active });
+          write(d);
+        },
         async resetPin(id) {
           const d = read(), c = d.customers.find(x => x.id === id);
           c.pin = String(Math.floor(Math.random() * 1e6)).padStart(6, "0");
@@ -336,6 +346,10 @@
           if (i > 0) await sb.storage.from("media").remove([url.slice(i + 21)]);
         },
         customers: () => run(sb.rpc("customers_list")), // queda anotado en la auditoría
+        async updateCustomer(id, v) {
+          const r = await run(sb.rpc("customer_update", { p_id: id, p_phone: v.phone, p_birth: v.birth_date, p_promos: v.promos, p_active: v.active }));
+          if (!r.ok) throw new Error(r.error);
+        },
         resetPin: id => run(sb.rpc("customer_reset_pin", { p_id: id })), // también queda anotado
         collaborators: () => run(sb.from("collaborators").select("user_id,name,email,active").order("name")),
         staff: (action, p) => invoke("staff", { action, ...p }),

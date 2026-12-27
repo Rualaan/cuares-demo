@@ -178,6 +178,28 @@
     start();
   }
 
+  function customerForm(c) {
+    modal("Editar cliente", `<form id="f" autocomplete="off"><label>Celular<input name="phone" type="tel" inputmode="numeric" maxlength="11" required value="${esc(c.phone)}"><small>Si lo cambias, entrará con el número nuevo y su mismo PIN.</small></label>
+      <label>Fecha de nacimiento<input name="birth" type="date" min="1900-01-02" max="${DB.now().date}" required value="${esc(c.birth_date)}"></label>
+      <label class="chk"><input type="checkbox" name="promos" ${c.promos ? "checked" : "disabled"}>Acepta promociones</label><small>Puedes quitarlas si te lo pide. Solo el cliente puede activarlas, desde «Mi cuenta».</small>
+      <label class="chk"><input type="checkbox" name="active" ${c.active === false ? "" : "checked"}>Puede entrar a su cuenta</label><small>Desmárcalo para suspenderla sin borrarla.</small>
+      <p class="err" role="alert"></p><div class="two"><button class="btn">Guardar</button><button class="btn line" type="button" id="cancel">Cancelar</button></div></form>`);
+    const f = $("f"), el = f.elements, err = f.querySelector(".err"), btn = f.querySelector(".btn");
+    $("cancel").onclick = () => dlg.close();
+    f.onsubmit = async e => {
+      e.preventDefault(); err.textContent = "";
+      const phone = digits(el.phone.value);
+      if (!/^9\d{8}$/.test(phone)) return void (err.textContent = "El celular debe tener 9 números y empezar con 9.");
+      btn.disabled = true;
+      try {
+        await A.updateCustomer(c.id, { phone, birth_date: el.birth.value, promos: el.promos.checked, active: el.active.checked });
+        const who = $("who").value, q = $("q").value;
+        dlg.close(); toast("Cliente guardado"); await open("customers");
+        if ($("who")) { $("who").value = who; $("q").value = q; $("who").onchange(); } // conserva el filtro
+      } catch (x) { err.textContent = x.message; } finally { btn.disabled = false; }
+    };
+  }
+
   // PIN olvidado: se envía al celular de la cuenta, así solo lo recibe su dueño
   function resetPin(c) {
     modal("Restablecer PIN", `<form id="rp"><p>Se creará un PIN nuevo para <b>${esc(c.phone)}</b>. El anterior dejará de funcionar y se cerrarán sus sesiones.</p>
@@ -197,7 +219,7 @@
 
   function customers() {
     const posts = rows.filter(p => p.active);
-    $("view").innerHTML = `<div class="filters"><label>Mostrar<select id="who"><option value="today">Cumplen años hoy</option><option value="month">Cumplen años este mes</option><option value="promos">Aceptan promociones</option><option value="all">Todos</option></select></label>
+    $("view").innerHTML = `<div class="filters"><label>Mostrar<select id="who"><option value="all">Todos</option><option value="today">Cumplen años hoy</option><option value="month">Cumplen años este mes</option><option value="promos">Aceptan promociones</option><option value="off">Suspendidos</option></select></label>
       <label>Buscar por celular<input id="q" type="tel" inputmode="numeric"></label></div>
       <label>Plantilla del mensaje<select id="tpl"><option value="">Saludo de cumpleaños</option>${posts.map((p, i) => `<option value="${i}">${esc(KINDS[p.kind])}: ${esc(p.title)}</option>`).join("")}</select></label>
       <label style="display:block;margin-top:14px">Mensaje<textarea id="msg"></textarea><small>Al pulsar «Enviar» se abre WhatsApp con este mensaje escrito. Solo puedes escribir a quienes aceptaron promociones.</small></label>
@@ -207,22 +229,26 @@
       const p = posts[$("tpl").value];
       $("msg").value = $("tpl").value === "" ? `¡Feliz cumpleaños! Te saluda ${S.name}. Entra hoy a tu cuenta en nuestra web para ver tu regalo.` : `Hola, te saluda ${S.name}.\n\n*${p.title}*\n${p.description}`;
     };
+    const canSend = c => c.promos && c.active !== false;
+    const day = v => v ? when.format(new Date(v)).slice(0, 10) : "sin dato";
     let ready = [];
     const draw = () => {
       const w = $("who").value, q = digits($("q").value), mm = DB.now().date.slice(5, 7);
-      const L = people.filter(c => (w === "all" || (w === "promos" && c.promos) || (w === "month" && c.birth_date.slice(5, 7) === mm) || (w === "today" && DB.isBirthday(c.birth_date.slice(5)))) && c.phone.includes(q));
-      ready = L.filter(c => c.promos);
+      const L = people.filter(c => (w === "all" || (w === "off" && c.active === false) || (w === "promos" && c.promos) || (w === "month" && c.birth_date.slice(5, 7) === mm) || (w === "today" && DB.isBirthday(c.birth_date.slice(5)))) && c.phone.includes(q));
+      ready = L.filter(canSend);
       const msg = $("msg").value, sent = sentTo(msg);
       $("chain").textContent = `Enviar en cadena (${ready.length})`; $("chain").disabled = !ready.length || !msg.trim();
       $("count").textContent = `${L.length} de ${people.length} clientes${L.length > 200 ? " (se muestran 200; usa el buscador)" : ""}`;
-      $("people").innerHTML = L.slice(0, 200).map(c => `<div class="rowi noimg"><div><h3>${esc(c.phone)}</h3><p>Nació el ${esc(dmy(c.birth_date))} · ${c.promos ? "acepta promociones" : "no acepta promociones"}</p></div>
-        <div class="acts"><button type="button" data-send="${esc(c.id)}" ${c.promos ? "" : "disabled"}>${sent[c.id] ? "Abierto ✓" : "Enviar WhatsApp"}</button><button type="button" data-pin="${esc(c.id)}">Restablecer PIN</button><button type="button" class="del" data-drop="${esc(c.id)}">Eliminar</button></div></div>`).join("") || "<p>No hay clientes en este filtro.</p>";
+      $("people").innerHTML = L.slice(0, 200).map(c => `<div class="rowi noimg${c.active === false ? " off" : ""}"><div class="inf"><h3>${esc(c.phone)}</h3><p>${c.active === false ? "<b>Cuenta suspendida</b> · " : ""}Nació el ${esc(dmy(c.birth_date))} · ${c.promos ? "acepta promociones" : "no acepta promociones"}<br>Se registró el ${esc(day(c.created_at))} · entró por última vez el ${esc(day(c.last_login_at))}</p></div>
+        <div class="acts"><button type="button" data-send="${esc(c.id)}" ${canSend(c) ? "" : "disabled"}>${sent[c.id] ? "Abierto ✓" : "Enviar WhatsApp"}</button><button type="button" data-edit="${esc(c.id)}">Editar</button><button type="button" data-pin="${esc(c.id)}">Restablecer PIN</button><button type="button" class="del" data-drop="${esc(c.id)}">Eliminar</button></div></div>`).join("") || "<p>No hay clientes en este filtro.</p>";
     };
     $("tpl").onchange = () => { tpl(); draw(); }; $("who").onchange = $("q").oninput = $("msg").oninput = draw; tpl(); draw();
     $("chain").onclick = () => chain(ready, $("msg").value, $("who").selectedOptions[0].textContent + ($("q").value ? `, búsqueda ${$("q").value}` : ""));
     dlg.onclose = () => { if ($("chain")) draw(); };
     $("people").onclick = e => {
       const s = e.target.closest("[data-send]"), d = e.target.closest("[data-drop]"), r = e.target.closest("[data-pin]");
+      const m = e.target.closest("[data-edit]");
+      if (m) customerForm(people.find(c => c.id === m.dataset.edit));
       if (r) resetPin(people.find(c => c.id === r.dataset.pin));
       if (s && openChat(people.find(c => c.id === s.dataset.send), $("msg").value)) s.textContent = "Abierto ✓";
       if (d) { const c = people.find(x => x.id === d.dataset.drop); confirmDelete(`la cuenta de ${c.phone}`, () => A.remove("customers", c.id)); }
@@ -294,7 +320,7 @@
   const ACTIONS = { crear: "Creó", modificar: "Modificó", eliminar: "Eliminó", consultar: "Consultó" };
   const LABELS = { title: "Título o nombre", active: "Visible o con acceso", sort: "Orden", available: "Disponible", email: "Correo", password_changed_at: "Contraseña cambiada",
     logo_url: "Logo", country_code: "Código de país", whatsapp: "WhatsApp", address: "Dirección", currency: "Moneda", hours: "Horarios", hero_title: "Título de portada", hero_text: "Texto de portada",
-    hero_image: "Imagen de portada", about_title: "Título sobre la barbería", about_text: "Descripción de la barbería", about_image: "Imagen de la barbería", name: "Nombre" };
+    hero_image: "Imagen de portada", about_title: "Título sobre la barbería", about_text: "Descripción de la barbería", about_image: "Imagen de la barbería", name: "Nombre", phone: "Celular", birth_date: "Fecha de nacimiento", promos: "Acepta promociones" };
   for (const T of Object.values(TABS)) for (const f of T.f || []) LABELS[f.k] ??= f.l.replace(" (opcional)", "");
   const when = new Intl.DateTimeFormat("es", { timeZone: window.CONFIG.timezone, day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
   const shown = (k, v) => {
