@@ -8,7 +8,7 @@
 | Web del cliente | https://rualaan.github.io/cuares-demo/ |
 | Panel administrativo | https://rualaan.github.io/cuares-demo/admin.html |
 
-## Estado al 26 de diciembre de 2026
+## Estado al 27 de diciembre de 2026
 
 **La web publicada usa la base de datos real (Supabase).** Lo que se cambia en el panel lo ven los clientes, y las cuentas que crean quedan guardadas en la base.
 
@@ -18,7 +18,6 @@ Pendiente antes de dar la dirección a los clientes:
 - [ ] Poner la dirección y las redes sociales.
 - [ ] Revisar los horarios. El domingo figura abierto de 10:00 a 14:00.
 - [ ] Reemplazar los servicios, productos, barberos, publicaciones y fotos de ejemplo por los reales. Los de ejemplo están visibles.
-- [ ] Activar el envío de códigos ([sección 17](#17-códigos-de-acceso-para-clientes)). Sin él, los clientes no pueden entrar ni registrarse.
 - [ ] Completar los datos marcados en amarillo en `privacidad.html` y quitar su aviso de demostración.
 - [ ] En Supabase, desactivar el registro de usuarios nuevos ([sección 12](#12-administradores)).
 
@@ -33,7 +32,7 @@ Pendiente antes de dar la dirección a los clientes:
 | **Reservar cita** | Elige servicio, barbero, día y hora. Se abre WhatsApp con el mensaje escrito y el cliente lo envía. |
 | **Comprar** | Añade productos a «Pedido» y pulsa «Pedir por WhatsApp». |
 | **Consultar** | Usa el botón verde de WhatsApp o el botón de cada publicación. |
-| **Crear cuenta** | Escribe su celular y el código que recibe. La primera vez añade su nombre y fecha de nacimiento. Solo mayores de 18 años. No se pide DNI. |
+| **Crear cuenta** | Escribe su celular, crea un PIN de 6 números y pone su fecha de nacimiento. Después entra con su celular y su PIN. Solo mayores de 18 años. No se pide DNI. |
 | **Ver su regalo** | Si entra a su cuenta el día de su cumpleaños, ve las ofertas especiales. |
 
 Ten en cuenta:
@@ -92,7 +91,7 @@ Los cambios se publican al instante. Si dudas entre eliminar y ocultar, oculta. 
 
 ## 4. Clientes
 
-Puedes filtrar por quienes cumplen años hoy, este mes, aceptan promociones o todos, y buscar por nombre o celular. Cada consulta queda anotada en la Auditoría.
+Puedes filtrar por quienes cumplen años hoy, este mes, aceptan promociones o todos, y buscar por celular. Cada consulta queda anotada en la Auditoría.
 
 **Enviar un saludo o una promoción:**
 
@@ -110,6 +109,14 @@ Puedes filtrar por quienes cumplen años hoy, este mes, aceptan promociones o to
 - «Abierto ✓» indica que se abrió el chat; el panel no puede saber si pulsaste enviar.
 - Solo se puede escribir desde el panel a quienes aceptaron promociones.
 - El saludo de cumpleaños menciona un regalo. Asegúrate de tener visible una publicación de tipo *Regalo de cumpleaños*.
+
+**Si un cliente olvidó su PIN:**
+
+1. Comprueba que te escribe desde el mismo celular de su cuenta.
+2. Búscalo en Clientes y pulsa **Restablecer PIN**.
+3. Pulsa **Enviar por WhatsApp**: el mensaje va al celular de la cuenta. Nunca envíes el PIN a otro número.
+
+El PIN nuevo se muestra una sola vez. El cliente puede cambiarlo en «Mi cuenta». Queda anotado en la Auditoría, sin el PIN.
 
 **Si un cliente se equivocó en sus datos**, elimina su cuenta y pídele que se registre otra vez. Si pide que borres sus datos, usa **Eliminar**. Las cuentas que pasan 24 meses sin entrar se borran solas.
 
@@ -156,8 +163,8 @@ Muestra quién creó, modificó o eliminó algo, cuándo, y el valor anterior y 
 | Cambié algo y los clientes no lo ven | Mira si el panel dice «Modo demo». Si no, revisa que esté «Visible» y dentro de sus fechas, y recarga la página. |
 | «La barbería aún no configuró su número de WhatsApp» | Complétalo en Configuración. |
 | Un barbero no sale al reservar | Está «No disponible» u oculto. |
-| Un cliente ve «Demasiados intentos» | Debe esperar 15 minutos. Se permiten 5 códigos por conexión y 3 por celular en ese tiempo; quienes usan el mismo wifi comparten el límite. |
-| Un cliente no puede entrar | Búscalo en Clientes y compara su celular. Si no recibe el código, avisa a mantenimiento. |
+| Un cliente ve «Demasiados intentos» | Debe esperar 15 minutos. Se permiten 5 intentos por celular y 15 por conexión en ese tiempo; quienes usan el mismo wifi comparten el límite. |
+| Un cliente no puede entrar | Búscalo en Clientes y compara su celular. Si olvidó su PIN, restablécelo ([sección 4](#4-clientes)). |
 | «El modo demo se quedó sin espacio» | El navegador no admite más fotos. Se resuelve al conectar la base real. |
 | «No se pudo cargar la información» | Revisa internet. Si continúa, avisa a la persona de mantenimiento: la base puede estar pausada. |
 | Perdí el celular con la aplicación de códigos | Pide ayuda a mantenimiento ([sección 12](#12-administradores)). |
@@ -181,7 +188,7 @@ Es una web estática en HTML, CSS y JavaScript, sin compilación ni dependencias
 | `assets/img/` | Logo, icono e imágenes de ejemplo |
 | `supabase/schema.sql` | Tablas, funciones y permisos de la base |
 | `supabase/functions/staff/index.ts` | Función del servidor que crea, modifica y elimina colaboradores |
-| `supabase/functions/cliente/index.ts` | Función del servidor que envía y comprueba los códigos de los clientes |
+| `supabase/functions/cliente/index.ts` | Función del servidor con la que los clientes se registran y entran |
 | `privacidad.html` | Política de privacidad |
 | `.vscode/` | Servidor local y arranque en Chrome |
 | `.nojekyll` | Hace que GitHub Pages publique los archivos sin procesarlos |
@@ -298,7 +305,6 @@ Un administrador nuevo debe entrar y vincular su aplicación cuanto antes: hasta
 | `customers` | Clientes. Dato personal: solo la leen los administradores. |
 | `customer_sessions` | Sesiones de clientes; duran 90 días |
 | `rate_hits` | Uso reciente, para los límites. La IP se guarda como huella cifrada y se borra en un máximo de dos días. |
-| `verified_phones` | Celulares confirmados que aún no terminan su registro; duran 20 minutos |
 | `admins` | Administradores |
 | `collaborators` | Colaboradores y si tienen acceso |
 | `audit_log` | Historial de cambios. La web solo puede leerlo, y solo un administrador. |
@@ -339,9 +345,9 @@ El código ya tiene historial en GitHub, pero **los datos no están ahí**. Una 
 | Campos de los formularios del panel | `TABS` en `admin.js`. Un campo nuevo necesita también su columna en la base. |
 | Ejemplos y valores por defecto | `SAMPLES` y `DEFAULTS` en `db.js` |
 | Zona horaria | `config.js` **y** `today_local()` en la base |
-| Formato de celular (otro país) | `account()` en `site.js`, la función `cliente` y la tabla `customers` |
-| Límites de códigos | `LIMITS` en la función `cliente`; vuelve a publicarla |
-| Edad mínima | `isAdult()` en `db.js`, y `customer_enter` y `customer_create` en la base |
+| Formato de celular (otro país) | `readPhone()` en `site.js`, la función `cliente` y la tabla `customers` |
+| Límites de intentos | `LIMITS` en la función `cliente`; vuelve a publicarla |
+| Edad mínima | `isAdult()` en `db.js`, y `customer_create` en la base |
 
 **Actualizar la biblioteca de Supabase:** solo si hay un motivo de seguridad o un fallo. Reemplaza `assets/vendor/supabase.js` por el archivo para navegador (UMD) de `@supabase/supabase-js` versión 2. Prueba inicio de sesión, guardado, subida de imágenes y registro antes de publicar.
 
@@ -375,18 +381,14 @@ El código ya tiene historial en GitHub, pero **los datos no están ahí**. Una 
 - [ ] Comprobar los accesos a las cuentas de GitHub y Supabase, y activar la verificación en dos pasos.
 - [ ] Confirmar que se borraron las cuentas de quienes lo pidieron y revisar la política de privacidad.
 
-## 17. Códigos de acceso para clientes
+## 17. Acceso de clientes con PIN
 
-Los envía Twilio Verify, un servicio de pago por mensaje. Mientras no se configure, los clientes ven «El acceso con código todavía no está activado».
+Los clientes entran con su celular y un PIN de 6 números. No se envían mensajes ni hay costo por usarlo.
 
-1. Crea una cuenta en [Twilio](https://www.twilio.com) y, dentro, un servicio en **Verify > Services**.
-2. En Supabase, abre **Edge Functions > Secrets** y añade `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` y `TWILIO_VERIFY_SID` (empieza por `VA`). **Nunca** los pongas en los archivos del proyecto: el repositorio es público.
-3. En Twilio, permite mensajes solo a Perú y fija un límite de gasto.
-4. Prueba con tu celular desde la web.
-
-**WhatsApp:** necesita un remitente de WhatsApp aprobado en Twilio. Cuando lo tengas, cambia `codeChannels` en `assets/js/config.js` a `["sms", "whatsapp"]`.
-
-La función envía como máximo 100 códigos al día en total. Se cambia en `LIMITS`.
+- **PIN guardado:** la base solo tiene una huella (bcrypt). Nadie puede ver el PIN de un cliente, tampoco el administrador.
+- **PIN rechazados:** los muy fáciles (`111111`, `123456`) y la fecha de nacimiento. Se cambia en `pin_problem()`, en la base.
+- **Límites:** 5 intentos por celular y 15 por conexión cada 15 minutos, con topes diarios. Se cambian en `LIMITS`, en la función `cliente`.
+- **El celular no está comprobado.** Alguien podría registrar un número ajeno. Si su dueño lo reclama escribiendo **desde ese mismo número**, restablece el PIN o elimina la cuenta.
 
 ## 18. Reglas de uso de la información
 

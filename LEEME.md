@@ -17,7 +17,7 @@ Mientras `assets/js/config.js` no tenga la clave de Supabase, todo funciona en *
    ```
 
 4. En **Settings > API Keys**, copia la clave **publishable** y pégala en `supabaseKey`, en `assets/js/config.js`. Nunca uses la clave `secret` ni `service_role`.
-   En un proyecto nuevo, publica también las funciones `supabase/functions/staff` (colaboradores) y `supabase/functions/cliente` (códigos de acceso) con **Verify JWT** desactivado.
+   En un proyecto nuevo, publica también las funciones `supabase/functions/staff` (colaboradores) y `supabase/functions/cliente` (acceso de clientes) con **Verify JWT** desactivado.
 5. Entra en `admin.html`. En cada sección vacía puedes pulsar **Cargar ejemplos** y luego editarlos.
 6. En **Configuración**, pon el celular de WhatsApp, la dirección, los horarios y el logo.
 
@@ -29,5 +29,5 @@ Sube la carpeta completa a un hosting de páginas estáticas, como Netlify o Clo
 
 - Cambia los precios, barberos y textos de ejemplo por los reales.
 - El registro acepta celulares de 9 números que empiezan con 9 (Perú) y solo mayores de 18 años. No se pide DNI.
-- Los clientes entran con un código enviado a su celular. Hay que configurar Twilio: sección 17 de `MANUAL.md`.
+- Los clientes entran con su celular y un PIN de 6 números: sección 17 de `MANUAL.md`.
 - Completa los datos marcados en `privacidad.html` y confirma con un abogado qué obligaciones legales te corresponden.

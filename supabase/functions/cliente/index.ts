@@ -1,16 +1,16 @@
-// Acceso de clientes: envía un código por SMS o WhatsApp y lo comprueba con Twilio Verify.
-// Secretos necesarios (Supabase > Edge Functions > Secrets):
-//   TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN y TWILIO_VERIFY_SID
+// Acceso de clientes: crea la cuenta y entra con celular y PIN.
+// Pasa por aquí, y no directo a la base, para limitar los intentos por conexión.
 import { createClient } from "npm:@supabase/supabase-js@2.50.0";
 
 // Límites: [máximo, minutos]
 const LIMITS = {
-  sendIp: [5, 15],      // códigos pedidos por conexión
-  sendIpDay: [20, 1440],
-  sendPhone: [3, 15],   // códigos enviados a un mismo celular
-  sendPhoneDay: [8, 1440],
-  sendAll: [100, 1440], // total de la web: evita gastos inesperados en mensajes
-  checkIp: [10, 15],    // códigos comprobados por conexión (Twilio admite además 5 por código)
+  loginIp: [15, 15],      // intentos de entrar por conexión
+  loginIpDay: [60, 1440],
+  loginPhone: [5, 15],    // intentos sobre un mismo celular; vuelven a cero al entrar
+  loginPhoneDay: [20, 1440],
+  registerIp: [10, 15],   // intentos de registro por conexión
+  registerIpDay: [30, 1440],
+  registerAll: [300, 1440], // total de la web: frena registros masivos falsos
 };
 
 const cors = {
@@ -22,6 +22,7 @@ const send = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 const fail = (status: number, error: string) => send(status, { ok: false, error });
 const TOO_MANY = "Demasiados intentos. Espera 15 minutos y vuelve a probar.";
+const TOO_MANY_DAY = "Demasiados intentos por hoy. Prueba mañana o escríbenos por WhatsApp.";
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -30,9 +31,10 @@ Deno.serve(async (req: Request) => {
     const secret = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const db = createClient(Deno.env.get("SUPABASE_URL")!, secret, { auth: { persistSession: false, autoRefreshToken: false } });
     const body = await req.json().catch(() => null);
-    const phone = body?.phone, action = body?.action;
-    if (action !== "send" && action !== "check") return fail(400, "Solicitud no válida.");
+    const phone = body?.phone, pin = body?.pin, action = body?.action;
+    if (action !== "login" && action !== "register") return fail(400, "La página cambió. Recárgala e inténtalo de nuevo.");
     if (typeof phone !== "string" || !/^9\d{8}$/.test(phone)) return fail(400, "El celular debe tener 9 números y empezar con 9.");
+    if (typeof pin !== "string" || !/^\d{6}$/.test(pin)) return fail(400, "El PIN debe tener 6 números.");
 
     const within = async (key: string, [max, minutes]: number[]) => {
       const { data, error } = await db.rpc("take_hit", { p_key: key, p_max: max, p_minutes: minutes });
@@ -44,47 +46,30 @@ Deno.serve(async (req: Request) => {
     const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret + ip));
     const who = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
 
-    if (action === "send") {
-      if (!await within(`send-ip:${who}`, LIMITS.sendIp) || !await within(`send-ip-day:${who}`, LIMITS.sendIpDay)) return fail(429, TOO_MANY);
-    } else if (!await within(`check-ip:${who}`, LIMITS.checkIp)) return fail(429, TOO_MANY);
-
-    const sid = Deno.env.get("TWILIO_ACCOUNT_SID"), auth = Deno.env.get("TWILIO_AUTH_TOKEN"), service = Deno.env.get("TWILIO_VERIFY_SID");
-    if (!sid || !auth || !service) return fail(503, "El acceso con código todavía no está activado. Escríbenos por WhatsApp.");
-    const twilio = async (path: string, params: Record<string, string>) => {
-      const r = await fetch(`https://verify.twilio.com/v2/Services/${service}/${path}`, {
-        method: "POST", headers: { Authorization: "Basic " + btoa(`${sid}:${auth}`) }, body: new URLSearchParams(params),
-      });
-      return { status: r.status, data: await r.json().catch(() => ({})) };
-    };
-
-    if (action === "send") {
-      if (!await within(`send-phone:${phone}`, LIMITS.sendPhone) || !await within(`send-phone-day:${phone}`, LIMITS.sendPhoneDay)) return fail(429, TOO_MANY);
-      if (!await within("send-all", LIMITS.sendAll)) {
-        console.error("Se alcanzó el máximo diario de códigos");
-        return fail(429, "Hoy no podemos enviar más códigos. Inténtalo mañana.");
-      }
-      const channel = body.channel === "whatsapp" ? "whatsapp" : "sms";
-      const r = await twilio("Verifications", { To: `+51${phone}`, Channel: channel, Locale: "es" });
-      if (r.status >= 300) {
-        console.error("Twilio no envió el código", r.status, r.data.code);
-        return r.status === 429 ? fail(429, TOO_MANY) : fail(502, "No se pudo enviar el código. Inténtalo de nuevo en unos minutos.");
-      }
-      return send(200, { ok: true }); // la misma respuesta haya o no una cuenta con ese celular
+    if (action === "login") {
+      if (!await within(`login-ip:${who}`, LIMITS.loginIp)) return fail(429, TOO_MANY);
+      if (!await within(`login-ip-day:${who}`, LIMITS.loginIpDay)) return fail(429, TOO_MANY_DAY);
+      if (!await within(`login-phone:${phone}`, LIMITS.loginPhone)) return fail(429, TOO_MANY);
+      if (!await within(`login-phone-day:${phone}`, LIMITS.loginPhoneDay)) return fail(429, TOO_MANY_DAY);
+      const { data, error } = await db.rpc("customer_login", { p_phone: phone, p_pin: pin });
+      if (error) throw error;
+      return send(data.ok ? 200 : 401, data);
     }
 
-    const code = body.code;
-    if (typeof code !== "string" || !/^\d{4,10}$/.test(code)) return fail(400, "Revisa el código.");
-    const r = await twilio("VerificationCheck", { To: `+51${phone}`, Code: code });
-    if (r.status === 429) return fail(429, "Demasiados intentos con este código. Pide otro.");
-    if (r.status === 404) return fail(400, "El código caducó. Pide otro.");
-    if (r.status >= 300) {
-      console.error("Twilio no comprobó el código", r.status, r.data.code);
-      return fail(502, "No se pudo comprobar el código. Inténtalo de nuevo.");
+    const birth = body.birth;
+    if (typeof birth !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(birth) || isNaN(Date.parse(birth))) return fail(400, "Revisa tu fecha de nacimiento.");
+    if (!await within(`register-ip:${who}`, LIMITS.registerIp)) return fail(429, TOO_MANY);
+    if (!await within(`register-ip-day:${who}`, LIMITS.registerIpDay)) return fail(429, TOO_MANY_DAY);
+    if (!await within("register-all", LIMITS.registerAll)) {
+      console.error("Se alcanzó el máximo diario de registros");
+      return fail(429, "Hoy no podemos crear más cuentas. Inténtalo mañana.");
     }
-    if (r.data.status !== "approved") return fail(400, "El código no es correcto.");
-    const { data, error } = await db.rpc("customer_enter", { p_phone: phone });
+    const { data, error } = await db.rpc("customer_create", {
+      p_phone: phone, p_pin: pin, p_birth: birth,
+      p_consent: body.consent === true, p_promos: body.promos === true, p_policy: String(body.policy ?? ""),
+    });
     if (error) throw error;
-    return send(data.ok ? 200 : 403, data); // "token" si ya tiene cuenta, "proof" si debe registrarse
+    return send(data.ok ? 200 : 400, data);
   } catch (e) {
     console.error(e);
     return fail(500, "No se pudo completar la acción. Inténtalo de nuevo.");

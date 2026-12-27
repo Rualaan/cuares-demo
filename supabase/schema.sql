@@ -83,8 +83,8 @@ create table if not exists public.admins (
 
 create table if not exists public.customers (
   id uuid primary key default gen_random_uuid(),
-  name text not null default '' check (char_length(name) <= 60),
   phone text not null unique check (phone ~ '^9[0-9]{8}$'),
+  pin_hash text, -- huella del PIN, nunca el PIN
   birth_date date not null check (birth_date > '1900-01-01'),
   promos boolean not null default false,
   consent_at timestamptz not null default now(),
@@ -161,7 +161,6 @@ begin
   if c.id is null then return null; end if;
   v_bday := public.is_birthday(c.birth_date);
   return jsonb_build_object(
-    'name', c.name,
     'phone_end', right(c.phone, 3),
     'birth_md', to_char(c.birth_date, 'MM-DD'),
     'promos', c.promos,
@@ -397,17 +396,21 @@ create policy "colaborador sube media" on storage.objects for insert to authenti
   with check (bucket_id = 'media' and (select public.my_role()) = 'colaborador');
 
 -- =====================================================================
---  ACCESO DE CLIENTES CON CÓDIGO, LÍMITES Y LIMPIEZA DE DATOS
---  Ya no se guarda el DNI. El celular se confirma con un código que envía
---  la función "cliente"; los límites de uso se cuentan aquí.
+--  ACCESO DE CLIENTES CON CELULAR Y PIN, LÍMITES Y LIMPIEZA DE DATOS
+--  Solo se guarda una huella del PIN (bcrypt): nadie puede leerlo.
+--  Entrar y registrarse pasan por la función "cliente", que limita los intentos.
 -- =====================================================================
 alter table public.customers drop column if exists dni;
-alter table public.customers add column if not exists name text not null default '' check (char_length(name) <= 60);
+alter table public.customers drop column if exists name;
+alter table public.customers add column if not exists pin_hash text;
 alter table public.customers add column if not exists policy_version text not null default '';
 alter table public.customers add column if not exists last_login_at timestamptz not null default now();
 drop function if exists public.customer_register(text, text, date, boolean, boolean);
 drop function if exists public.customer_login(text, text);
+drop function if exists public.customer_enter(text);
+drop function if exists public.customer_create(text, text, date, boolean, boolean, text);
 drop table if exists public.login_attempts;
+drop table if exists public.verified_phones;
 
 -- La IP no se guarda en claro: "key" lleva una huella cifrada
 create table if not exists public.rate_hits (
@@ -415,13 +418,6 @@ create table if not exists public.rate_hits (
   at timestamptz not null default now()
 );
 create index if not exists rate_hits_idx on public.rate_hits (key, at);
-
--- Celulares ya confirmados que todavía deben completar su registro
-create table if not exists public.verified_phones (
-  token_hash text primary key,
-  phone text not null,
-  expires_at timestamptz not null
-);
 
 -- Anota un uso y responde si aún está dentro del límite
 create or replace function public.take_hit(p_key text, p_max int, p_minutes int) returns boolean
@@ -436,36 +432,26 @@ begin
   return true;
 end $$;
 
--- Solo la llama la función "cliente", cuando el código ya se comprobó
-create or replace function public.customer_enter(p_phone text) returns jsonb
-language plpgsql security definer set search_path = '' as $$
-declare c public.customers; v_token text;
-begin
-  select * into c from public.customers where phone = p_phone;
-  if c.id is null then
-    v_token := gen_random_uuid()::text || gen_random_uuid()::text;
-    insert into public.verified_phones (token_hash, phone, expires_at)
-    values (encode(sha256(v_token::bytea), 'hex'), p_phone, now() + interval '20 minutes');
-    return jsonb_build_object('ok', true, 'proof', v_token);
-  end if;
-  if c.birth_date > (public.today_local() - interval '18 years')::date then
-    return jsonb_build_object('ok', false, 'error', 'Las cuentas son solo para mayores de 18 años.');
-  end if;
-  update public.customers set last_login_at = now() where id = c.id;
-  return jsonb_build_object('ok', true, 'token', public.new_customer_session(c.id));
-end $$;
+-- Devuelve el problema del PIN, o null si sirve
+create or replace function public.pin_problem(p_pin text, p_birth date) returns text
+language sql stable set search_path = '' as $$
+  select case
+    when p_pin is null or p_pin !~ '^[0-9]{6}$' then 'El PIN debe tener 6 números.'
+    when p_pin ~ '^(.)\1{5}$' or strpos('01234567890', p_pin) > 0 or strpos('09876543210', p_pin) > 0
+      then 'Ese PIN es muy fácil de adivinar. Elige otro.'
+    when p_pin in (to_char(p_birth, 'DDMMYY'), to_char(p_birth, 'YYMMDD'), to_char(p_birth, 'MMDDYY'))
+      then 'No uses tu fecha de nacimiento como PIN.'
+  end;
+$$;
 
 create or replace function public.customer_create(
-  p_proof text, p_name text, p_birth date, p_consent boolean, p_promos boolean, p_policy text
+  p_phone text, p_pin text, p_birth date, p_consent boolean, p_promos boolean, p_policy text
 ) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare v_hash text := encode(sha256(p_proof::bytea), 'hex'); v_phone text; v_id uuid;
+declare v_id uuid; v_bad text;
 begin
   if p_consent is not true then
     return jsonb_build_object('ok', false, 'error', 'Debes aceptar la política de privacidad para crear la cuenta.');
-  end if;
-  if char_length(trim(coalesce(p_name, ''))) not between 2 and 60 then
-    return jsonb_build_object('ok', false, 'error', 'Escribe tu nombre.');
   end if;
   if p_birth is null or p_birth <= '1900-01-01' or p_birth > public.today_local() then
     return jsonb_build_object('ok', false, 'error', 'Revisa tu fecha de nacimiento.');
@@ -473,17 +459,74 @@ begin
   if p_birth > (public.today_local() - interval '18 years')::date then
     return jsonb_build_object('ok', false, 'error', 'Las cuentas son solo para mayores de 18 años.');
   end if;
-  delete from public.verified_phones where token_hash = v_hash and expires_at > now() returning phone into v_phone;
-  if v_phone is null then
-    return jsonb_build_object('ok', false, 'error', 'Pasó demasiado tiempo. Pide otro código.');
-  end if;
+  v_bad := public.pin_problem(p_pin, p_birth);
+  if v_bad is not null then return jsonb_build_object('ok', false, 'error', v_bad); end if;
   begin
-    insert into public.customers (name, phone, birth_date, promos, policy_version)
-    values (trim(p_name), v_phone, p_birth, coalesce(p_promos, false), left(coalesce(p_policy, ''), 20)) returning id into v_id;
+    insert into public.customers (phone, pin_hash, birth_date, promos, policy_version)
+    values (p_phone, extensions.crypt(p_pin, extensions.gen_salt('bf', 10)), p_birth,
+            coalesce(p_promos, false), left(coalesce(p_policy, ''), 20)) returning id into v_id;
   exception when unique_violation then
-    return jsonb_build_object('ok', false, 'error', 'Ya tienes una cuenta. Pide otro código para entrar.');
+    return jsonb_build_object('ok', false, 'error', 'Ese celular ya tiene una cuenta. Entra con tu PIN o pulsa «Olvidé mi PIN».');
   end;
   return jsonb_build_object('ok', true, 'token', public.new_customer_session(v_id));
+end $$;
+
+create or replace function public.customer_login(p_phone text, p_pin text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare c public.customers; v_hash text;
+begin
+  select * into c from public.customers where phone = p_phone;
+  -- Si no hay cuenta se calcula igual, para que el tiempo de respuesta no lo delate
+  v_hash := extensions.crypt(p_pin, coalesce(c.pin_hash, extensions.gen_salt('bf', 10)));
+  if c.pin_hash is null or v_hash <> c.pin_hash then
+    return jsonb_build_object('ok', false, 'error', 'El celular o el PIN no son correctos.');
+  end if;
+  update public.customers set last_login_at = now() where id = c.id;
+  delete from public.rate_hits where key in ('login-phone:' || p_phone, 'login-phone-day:' || p_phone);
+  return jsonb_build_object('ok', true, 'token', public.new_customer_session(c.id));
+end $$;
+
+-- El cliente cambia su PIN desde «Mi cuenta»; se cierran sus sesiones en otros equipos
+create or replace function public.customer_change_pin(p_token text, p_old text, p_new text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare c public.customers; v_token text := encode(sha256(p_token::bytea), 'hex'); v_bad text;
+begin
+  select cu.* into c from public.customers cu
+  join public.customer_sessions s on s.customer_id = cu.id
+  where s.token_hash = v_token and s.expires_at > now();
+  if c.id is null then return jsonb_build_object('ok', false, 'error', 'Tu sesión terminó. Entra otra vez.'); end if;
+  v_bad := public.pin_problem(p_new, c.birth_date);
+  if v_bad is not null then return jsonb_build_object('ok', false, 'error', v_bad); end if;
+  if not public.take_hit('change-pin:' || c.id, 5, 15) then
+    return jsonb_build_object('ok', false, 'error', 'Demasiados intentos. Espera 15 minutos y vuelve a probar.');
+  end if;
+  if c.pin_hash is null or extensions.crypt(coalesce(p_old, ''), c.pin_hash) <> c.pin_hash then
+    return jsonb_build_object('ok', false, 'error', 'Tu PIN actual no es correcto.');
+  end if;
+  update public.customers set pin_hash = extensions.crypt(p_new, extensions.gen_salt('bf', 10)) where id = c.id;
+  delete from public.customer_sessions where customer_id = c.id and token_hash <> v_token;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- PIN olvidado: el administrador genera uno nuevo y lo envía al celular de la cuenta
+create or replace function public.customer_reset_pin(p_id uuid) returns text
+language plpgsql security definer set search_path = '' as $$
+declare c public.customers; v_pin text;
+begin
+  if not public.is_admin() then raise exception 'Sin permiso' using errcode = '42501'; end if;
+  select * into c from public.customers where id = p_id;
+  if c.id is null then raise exception 'La cuenta no existe'; end if;
+  loop
+    v_pin := lpad((('x' || encode(extensions.gen_random_bytes(4), 'hex'))::bit(32)::bigint % 1000000)::text, 6, '0');
+    exit when public.pin_problem(v_pin, c.birth_date) is null;
+  end loop;
+  update public.customers set pin_hash = extensions.crypt(v_pin, extensions.gen_salt('bf', 10)) where id = c.id;
+  delete from public.customer_sessions where customer_id = c.id;
+  delete from public.rate_hits where key in ('login-phone:' || c.phone, 'login-phone-day:' || c.phone, 'change-pin:' || c.id);
+  insert into public.audit_log (actor_id, actor, actor_role, action, section, row_id, label)
+  values (auth.uid(), coalesce((select email from auth.users where id = auth.uid()), ''), 'admin', 'modificar', 'customers',
+          c.id::text, 'PIN del celular terminado en ' || right(c.phone, 3));
+  return v_pin;
 end $$;
 
 -- El panel lee los clientes por aquí para que cada consulta quede en la auditoría
@@ -493,7 +536,7 @@ begin
   if not public.is_admin() then raise exception 'Sin permiso' using errcode = '42501'; end if;
   insert into public.audit_log (actor_id, actor, actor_role, action, section, label)
   values (auth.uid(), coalesce((select email from auth.users where id = auth.uid()), ''), 'admin', 'consultar', 'customers', 'Lista de clientes');
-  return coalesce((select jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name, 'phone', c.phone,
+  return coalesce((select jsonb_agg(jsonb_build_object('id', c.id, 'phone', c.phone,
     'birth_date', c.birth_date, 'promos', c.promos) order by c.created_at desc) from public.customers c), '[]'::jsonb);
 end $$;
 
@@ -502,22 +545,22 @@ create or replace function public.purge_old() returns void
 language sql security definer set search_path = '' as $$
   delete from public.customers where last_login_at < now() - interval '24 months';
   delete from public.customer_sessions where expires_at < now();
-  delete from public.verified_phones where expires_at < now();
   delete from public.rate_hits where at < now() - interval '1 day';
 $$;
 create extension if not exists pg_cron;
 select cron.schedule('limpiar-datos', '15 8 * * *', 'select public.purge_old()');
 
-revoke execute on function public.take_hit(text, int, int), public.customer_enter(text), public.customers_list(),
-  public.purge_old(), public.customer_create(text, text, date, boolean, boolean, text) from public, anon, authenticated;
-grant execute on function public.take_hit(text, int, int), public.customer_enter(text) to service_role;
-grant execute on function public.customer_create(text, text, date, boolean, boolean, text) to anon, authenticated;
-grant execute on function public.customers_list() to authenticated;
+revoke execute on function public.take_hit(text, int, int), public.pin_problem(text, date), public.customers_list(), public.purge_old(),
+  public.customer_create(text, text, date, boolean, boolean, text), public.customer_login(text, text),
+  public.customer_change_pin(text, text, text), public.customer_reset_pin(uuid) from public, anon, authenticated;
+grant execute on function public.take_hit(text, int, int), public.customer_login(text, text),
+  public.customer_create(text, text, date, boolean, boolean, text) to service_role;
+grant execute on function public.customer_change_pin(text, text, text) to anon, authenticated;
+grant execute on function public.customers_list(), public.customer_reset_pin(uuid) to authenticated;
 
-revoke all on public.customers, public.rate_hits, public.verified_phones from anon, authenticated;
+revoke all on public.customers, public.rate_hits from anon, authenticated;
 grant delete, select (id) on public.customers to authenticated;
 alter table public.rate_hits enable row level security;
-alter table public.verified_phones enable row level security;
 
 -- =====================================================================
 --  ÚLTIMO PASO: convertirte en administrador

@@ -7,7 +7,5 @@ window.CONFIG = {
   //   sb_publishable_iuu6vHG2pTtkGhSprgPRvw_EwM2Muo0
   supabaseUrl: "https://bmrinblxdonpjkbekbbj.supabase.co",
   supabaseKey: "sb_publishable_iuu6vHG2pTtkGhSprgPRvw_EwM2Muo0",
-  timezone: "America/Lima",
-  // Cómo se envía el código a los clientes. Añade "whatsapp" cuando lo actives en Twilio: ["sms", "whatsapp"]
-  codeChannels: ["sms"]
+  timezone: "America/Lima"
 };

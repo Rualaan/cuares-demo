@@ -181,57 +181,64 @@
     $("send-cart").onclick = () => openWa(`Hola ${site.settings.name}, quiero comprar:\n\n${L.map(p => `• ${p.n} x ${p.title} (${money(p.price, cur())} c/u)`).join("\n")}\n\nTotal: ${money(total, cur())}${ask ? " + productos por consultar" : ""}`);
   }
 
-  // Cuenta: celular -> código -> (si es nuevo) nombre y fecha de nacimiento
-  const POLICY = "2026-12-26"; // cámbiala cuando cambie privacidad.html
-  const CHANNEL = { sms: "SMS", whatsapp: "WhatsApp" };
+  // Cuenta: se entra con celular y PIN; para registrarse se añade la fecha de nacimiento
+  const POLICY = "2026-12-27"; // cámbiala cuando cambie privacidad.html
   const onSubmit = (f, fn) => {
     const err = f.querySelector(".err"), btns = f.querySelectorAll("button");
     f.onsubmit = async e => {
       e.preventDefault(); err.textContent = ""; btns.forEach(b => b.disabled = true);
-      try { await fn(e.submitter); } catch (x) { err.textContent = x.message; } finally { btns.forEach(b => b.disabled = false); }
+      try { await fn(); } catch (x) { err.textContent = x.message; } finally { btns.forEach(b => b.disabled = false); }
     };
   };
   const entered = async () => { await refreshMe(); if (me) profile(); };
+  const phoneInput = v => `<label>Celular<input name="phone" type="tel" inputmode="numeric" autocomplete="username" maxlength="11" placeholder="9 dígitos" value="${esc(v)}" required></label>`;
+  const pinInput = (name, label, auto) => `<label>${label}<input name="${name}" type="password" inputmode="numeric" autocomplete="${auto}" pattern="[0-9]{6}" title="6 números" maxlength="6" placeholder="6 números" required></label>`;
+  const readPhone = f => {
+    const phone = digits(f.phone.value);
+    if (!/^9\d{8}$/.test(phone)) throw new Error("El celular debe tener 9 números y empezar con 9.");
+    return phone;
+  };
+  const samePin = (a, b) => { if (a.value !== b.value) throw new Error("Los dos PIN no coinciden."); };
   function account() {
     if (me) return profile();
-    modal("Entrar o registrarme", `<form id="f-acc"><label>Celular<input name="phone" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="11" placeholder="9 dígitos" required></label>
-      <p class="note">Te enviaremos un código para confirmar que es tu número. No pedimos tu DNI.</p>
-      <p class="err" role="alert"></p>${CONFIG.codeChannels.map(c => `<button class="btn wide" value="${esc(c)}">Recibir código por ${esc(CHANNEL[c])}</button>`).join("")}</form>`);
+    signIn();
+  }
+  function signIn(phone = "") {
+    modal("Entrar", `<form id="f-acc">${phoneInput(phone)}${pinInput("pin", "PIN", "current-password")}
+      <p class="err" role="alert"></p><button class="btn wide">Entrar</button>
+      <button class="btn line wide dark" type="button" id="go-new">Crear cuenta</button>
+      <p class="note"><button class="link" type="button" id="forgot">Olvidé mi PIN</button></p></form>`);
     const f = $("f-acc");
-    onSubmit(f, async button => {
-      const phone = digits(f.phone.value);
-      if (!/^9\d{8}$/.test(phone)) throw new Error("El celular debe tener 9 números y empezar con 9.");
-      const channel = button?.value || CONFIG.codeChannels[0];
-      await DB.sendCode(phone, channel);
-      askCode(phone, channel);
-    });
+    $("go-new").onclick = () => signUp(f.phone.value);
+    $("forgot").onclick = () => site && openWa(`Hola ${site.settings.name}, olvidé el PIN de mi cuenta de la web. ¿Me ayudan a cambiarlo?`);
+    onSubmit(f, async () => { await DB.login(readPhone(f), f.pin.value); await entered(); });
   }
-  function askCode(phone, channel) {
-    modal("Escribe el código", `<form id="f-code"><p>${DB.demo ? `Modo demo: no se envía ningún mensaje. Usa <b>${esc(DB.demoCode)}</b>.` : `Lo enviamos por ${esc(CHANNEL[channel])} al <b>${esc(phone)}</b>. No lo compartas con nadie.`}</p>
-      <label>Código<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required></label>
-      <p class="err" role="alert"></p><button class="btn wide">Continuar</button><button class="btn line wide dark" type="button" id="code-back">Cambiar número o pedir otro código</button></form>`);
-    const f = $("f-code");
-    f.code.focus();
-    $("code-back").onclick = account;
-    onSubmit(f, async () => {
-      const proof = await DB.checkCode(phone, digits(f.code.value));
-      if (proof) signUp(proof); else await entered();
-    });
-  }
-  function signUp(proof) {
-    modal("Crear cuenta", `<form id="f-new"><p>Celular confirmado. Completa tus datos.</p>
-      <label>Nombre<input name="fullname" autocomplete="name" minlength="2" maxlength="60" required></label>
+  function signUp(phone = "") {
+    modal("Crear cuenta", `<form id="f-new">${phoneInput(phone)}
+      ${pinInput("pin", "Crea un PIN", "new-password")}${pinInput("pin2", "Repite el PIN", "new-password")}
       <label>Fecha de nacimiento<input name="birth" type="date" min="1900-01-02" max="${DB.now().date}" required></label>
-      <p class="note">Solo para mayores de 18 años.</p>
-      <label class="check"><input type="checkbox" name="consent" required><span>Acepto que la barbería guarde mi nombre, celular y fecha de nacimiento para gestionar mi cuenta, en servidores de Estados Unidos, según la <a href="privacidad.html" target="_blank" rel="noopener">política de privacidad</a>.</span></label>
+      <p class="note">Solo para mayores de 18 años. No uses el PIN de tu banco ni de tu celular.</p>
+      <label class="check"><input type="checkbox" name="consent" required><span>Acepto que la barbería guarde mi celular y fecha de nacimiento para gestionar mi cuenta, en servidores de Estados Unidos, según la <a href="privacidad.html" target="_blank" rel="noopener">política de privacidad</a>.</span></label>
       <label class="check"><input type="checkbox" name="promos"><span>Quiero recibir promociones y mi saludo de cumpleaños por WhatsApp (opcional).</span></label>
-      <p class="err" role="alert"></p><button class="btn wide">Crear cuenta</button></form>`);
+      <p class="err" role="alert"></p><button class="btn wide">Crear cuenta</button>
+      <button class="btn line wide dark" type="button" id="go-in">Ya tengo cuenta</button></form>`);
     const f = $("f-new");
+    $("go-in").onclick = () => signIn(f.phone.value);
     onSubmit(f, async () => {
+      const phone = readPhone(f);
+      samePin(f.pin, f.pin2);
       if (!DB.isAdult(f.birth.value)) throw new Error("Las cuentas son solo para mayores de 18 años.");
-      await DB.register(proof, { name: f.fullname.value.trim(), birth: f.birth.value, consent: f.consent.checked, promos: f.promos.checked, policy: POLICY });
+      await DB.register({ phone, pin: f.pin.value, birth: f.birth.value, consent: f.consent.checked, promos: f.promos.checked, policy: POLICY });
       await entered();
     });
+  }
+  function changePin() {
+    modal("Cambiar PIN", `<form id="f-pin">${pinInput("old", "PIN actual", "current-password")}${pinInput("pin", "PIN nuevo", "new-password")}${pinInput("pin2", "Repite el PIN nuevo", "new-password")}
+      <p class="err" role="alert"></p><button class="btn wide">Guardar PIN</button>
+      <button class="btn line wide dark" type="button" id="pin-back">Volver</button></form>`);
+    const f = $("f-pin");
+    $("pin-back").onclick = profile;
+    onSubmit(f, async () => { samePin(f.pin, f.pin2); await DB.changePin(f.old.value, f.pin.value); profile(); toast("PIN cambiado"); });
   }
   async function refreshMe() {
     me = await DB.me();
@@ -243,16 +250,18 @@
   function profile() {
     const [m, d] = me.birth_md.split("-").map(Number);
     const when = new Intl.DateTimeFormat("es", { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2000, m - 1, d)));
-    modal("Mi cuenta", `<div class="stack"><p>${me.name ? `<b>${esc(me.name)}</b><br>` : ""}Celular terminado en <b>${esc(me.phone_end)}</b><br>Cumpleaños: <b>${when}</b></p>
+    modal("Mi cuenta", `<div class="stack"><p>Celular terminado en <b>${esc(me.phone_end)}</b><br>Cumpleaños: <b>${when}</b></p>
       ${me.offers.map(o => `<div class="offer"><h3>${esc(o.title)}</h3><p class="pre">${esc(o.description)}</p><button class="btn line" type="button" data-ask="${esc(o.title)}">Usar por WhatsApp</button></div>`).join("")}
       ${me.birthday ? "" : "<p>Entra el día de tu cumpleaños para ver tus ofertas especiales.</p>"}
       <label class="check"><input type="checkbox" id="promos-on" ${me.promos ? "checked" : ""}><span>Recibir promociones por WhatsApp</span></label>
       <p class="note"><a href="privacidad.html" target="_blank" rel="noopener">Política de privacidad</a></p>
+      <button class="btn line wide dark" type="button" id="new-pin">Cambiar PIN</button>
       <button class="btn wide" type="button" id="logout">Cerrar sesión</button></div>`);
     $("promos-on").onchange = async e => {
       const v = e.target.checked;
       try { await DB.setPromos(v); me.promos = v; toast("Preferencia guardada"); } catch (x) { e.target.checked = !v; toast(x.message); }
     };
+    $("new-pin").onclick = changePin;
     $("logout").onclick = async () => {
       try { await DB.logout(); } catch (x) { console.error(x); }
       dlg.close(); await refreshMe(); toast("Sesión cerrada");

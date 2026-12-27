@@ -160,6 +160,7 @@ label input,label select{margin-top:6px;font-weight:500}
 .err{color:var(--r2);font-weight:600}
 .err:empty{display:none}
 .note{font-size:14px}
+.link{padding:8px 0;background:none;border:0;font-weight:600;text-decoration:underline;cursor:pointer}
 .line-item{display:grid;grid-template-columns:60px minmax(0,1fr) auto;gap:14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--w2)}
 .line-item img{width:60px;height:60px;object-fit:cover;border-radius:4px 12px 12px 4px}
 .qty{display:flex;align-items:center;gap:4px}

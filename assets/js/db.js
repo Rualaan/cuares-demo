@@ -122,7 +122,6 @@
   }
 
   // ---------- Modo demo ----------
-  const DEMO_CODE = "123456";
   function demoApi() {
     const KEY = "cuares_demo";
     const read = () => {
@@ -143,7 +142,7 @@
         if (action !== "modificar") changes[k] = (after || before)[k];
         else if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) changes[k] = { antes: before[k], despues: after[k] };
       }
-      if (action === "modificar" && !Object.keys(changes).length) return;
+      if (action === "modificar" && section !== "customers" && !Object.keys(changes).length) return;
       const short = JSON.parse(JSON.stringify(changes, (k, v) => typeof v === "string" && v.startsWith("data:") ? "(imagen)" : v));
       d.audit = [{ id: Date.now() + Math.random(), at: new Date().toISOString(), day: now().date, actor: "Modo demo", actor_role: "admin", action, section, label, changes: short }, ...(d.audit || [])].slice(0, 500);
     };
@@ -155,22 +154,27 @@
         return out;
       },
       onChange(cb) { addEventListener("storage", e => { if (e.key === KEY) cb(); }); },
-      async sendCode() {},
-      async checkCode(phone, code) {
-        if (code !== DEMO_CODE) throw new Error("El código no es correcto.");
-        const c = read().customers.find(x => x.phone === phone);
-        if (!c) return phone; // celular confirmado, falta completar el registro
-        store.set(TOKEN, c.id); return null;
+      // En la demo el PIN queda en este navegador; en la base real solo se guarda su huella
+      async login(phone, pin) {
+        const c = read().customers.find(x => x.phone === phone && x.pin === pin);
+        if (!c) throw new Error("El celular o el PIN no son correctos.");
+        store.set(TOKEN, c.id);
       },
-      async register(proof, c) {
+      async register(c) {
         if (!isAdult(c.birth)) throw new Error("Las cuentas son solo para mayores de 18 años.");
-        const d = read(), row = { id: uid(), name: c.name, phone: proof, birth_date: c.birth, promos: c.promos, created_at: new Date().toISOString() };
+        const d = read(), row = { id: uid(), phone: c.phone, pin: c.pin, birth_date: c.birth, promos: c.promos, created_at: new Date().toISOString() };
+        if (d.customers.some(x => x.phone === c.phone)) throw new Error("Ese celular ya tiene una cuenta. Entra con tu PIN o pulsa «Olvidé mi PIN».");
         d.customers.push(row); write(d); store.set(TOKEN, row.id);
+      },
+      async changePin(old, pin) {
+        const d = read(), c = d.customers.find(x => x.id === store.get(TOKEN));
+        if (c?.pin !== old) throw new Error("Tu PIN actual no es correcto.");
+        c.pin = pin; write(d);
       },
       async me() {
         const c = mine(); if (!c) return null;
         const md = c.birth_date.slice(5), birthday = isBirthday(md);
-        return { name: c.name || "", phone_end: c.phone.slice(-3), birth_md: md, promos: c.promos, birthday,
+        return { phone_end: c.phone.slice(-3), birth_md: md, promos: c.promos, birthday,
           offers: birthday ? read().posts.filter(p => p.kind === "cumple" && p.active && inDates(p)).sort(bySort) : [] };
       },
       async setPromos(v) { const d = read(), c = d.customers.find(x => x.id === store.get(TOKEN)); if (c) { c.promos = v; write(d); } },
@@ -212,7 +216,13 @@
           return new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(blob); });
         },
         async dropImage() {},
-        async customers() { return read().customers; }
+        async customers() { return read().customers; },
+        async resetPin(id) {
+          const d = read(), c = d.customers.find(x => x.id === id);
+          c.pin = String(Math.floor(Math.random() * 1e6)).padStart(6, "0");
+          log(d, "modificar", "customers", `PIN del celular terminado en ${c.phone.slice(-3)}`, {}, {});
+          write(d); return c.pin;
+        }
       }
     };
   }
@@ -271,16 +281,11 @@
         sb.channel("site").on("postgres_changes", { event: "UPDATE", schema: "public", table: "site_version" }, soon).subscribe();
         document.addEventListener("visibilitychange", () => { if (!document.hidden) soon(); });
       },
-      sendCode: (phone, channel) => invoke("cliente", { action: "send", phone, channel }),
-      async checkCode(phone, code) { // devuelve null si ya entró, o el comprobante para registrarse
-        const r = await invoke("cliente", { action: "check", phone, code });
-        if (r.token) store.set(TOKEN, r.token);
-        return r.proof || null;
-      },
-      async register(proof, c) {
-        const r = await run(sb.rpc("customer_create", { p_proof: proof, p_name: c.name, p_birth: c.birth, p_consent: c.consent, p_promos: c.promos, p_policy: c.policy }));
+      async login(phone, pin) { store.set(TOKEN, (await invoke("cliente", { action: "login", phone, pin })).token); },
+      async register(c) { store.set(TOKEN, (await invoke("cliente", { action: "register", ...c })).token); },
+      async changePin(old, pin) {
+        const r = await run(sb.rpc("customer_change_pin", { p_token: store.get(TOKEN), p_old: old, p_new: pin }));
         if (!r.ok) throw new Error(r.error);
-        store.set(TOKEN, r.token);
       },
       async me() {
         const t = store.get(TOKEN); if (!t) return null;
@@ -331,6 +336,7 @@
           if (i > 0) await sb.storage.from("media").remove([url.slice(i + 21)]);
         },
         customers: () => run(sb.rpc("customers_list")), // queda anotado en la auditoría
+        resetPin: id => run(sb.rpc("customer_reset_pin", { p_id: id })), // también queda anotado
         collaborators: () => run(sb.from("collaborators").select("user_id,name,email,active").order("name")),
         staff: (action, p) => invoke("staff", { action, ...p }),
         audit: (from, to) => paged(() => sb.from("audit_log").select("*").gte("day", from).lte("day", to).order("id", { ascending: false }))
@@ -347,6 +353,6 @@
   const money = (n, cur) => n == null || n === "" ? "Consultar" : `${cur} ${Number(n).toFixed(2).replace(/\.00$/, "")}`;
   const digits = v => String(v || "").replace(/\D/g, "");
   const wa = (s, phone, text) => `https://wa.me/${digits(s.country_code)}${digits(phone)}?text=${encodeURIComponent(text)}`;
-  window.DB = { demo, demoCode: DEMO_CODE, now, isAdult, isBirthday, ...api };
+  window.DB = { demo, now, isAdult, isBirthday, ...api };
   window.UI = { esc, safeImg, money, digits, wa };
 })();

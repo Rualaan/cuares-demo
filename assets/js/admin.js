@@ -164,7 +164,7 @@
       if (!c) {
         modal("Terminaste", `<form><p>Abriste <b>${opened}</b> de ${queue.length} chats.</p><div class="two"><button class="btn" type="button" id="ch-x">Listo</button>${hist.length ? `<button class="btn line" type="button" id="ch-back">Volver al anterior</button>` : ""}</div></form>`);
       } else {
-        modal(`Cliente ${n + 1} de ${queue.length}`, `<form id="ch"><progress max="${queue.length}" value="${n}" aria-label="Avance"></progress><h3>${esc(c.name || "Sin nombre")} · ${esc(c.phone)}</h3>${quote}
+        modal(`Cliente ${n + 1} de ${queue.length}`, `<form id="ch"><progress max="${queue.length}" value="${n}" aria-label="Avance"></progress><h3>${esc(c.phone)}</h3>${quote}
           <div class="two"><button class="btn">Abrir WhatsApp</button><button class="btn line" type="button" id="ch-skip">Saltar</button></div>
           <div class="two">${hist.length ? `<button class="btn line" type="button" id="ch-back">Volver al anterior</button>` : ""}<button class="btn line" type="button" id="ch-x">Terminar</button></div></form>`);
         const next = did => { hist.push(did); if (did) opened++; n++; step(); };
@@ -178,10 +178,27 @@
     start();
   }
 
+  // PIN olvidado: se envía al celular de la cuenta, así solo lo recibe su dueño
+  function resetPin(c) {
+    modal("Restablecer PIN", `<form id="rp"><p>Se creará un PIN nuevo para <b>${esc(c.phone)}</b>. El anterior dejará de funcionar y se cerrarán sus sesiones.</p>
+      <p class="err" role="alert"></p><div class="two"><button class="btn">Crear PIN nuevo</button><button class="btn line" type="button" id="rp-x">Cancelar</button></div></form>`);
+    const f = $("rp"), btn = f.querySelector(".btn");
+    $("rp-x").onclick = () => dlg.close();
+    f.onsubmit = async e => {
+      e.preventDefault(); btn.disabled = true;
+      try {
+        const pin = await A.resetPin(c.id), msg = `Hola, te saluda ${S.name}. Tu PIN nuevo para entrar a la web es ${pin}. Cámbialo en «Mi cuenta» y no lo compartas.`;
+        modal("PIN nuevo", `<div><p>El PIN de <b>${esc(c.phone)}</b> es:</p><p style="font-size:32px;font-weight:700;letter-spacing:.15em">${esc(pin)}</p>
+          <p>Envíalo solo a ese número. No se volverá a mostrar.</p><div class="two"><a class="btn" target="_blank" rel="noopener" href="${esc(wa(S, c.phone, msg))}">Enviar por WhatsApp</a><button class="btn line" type="button" id="rp-x">Listo</button></div></div>`);
+        $("rp-x").onclick = () => dlg.close();
+      } catch (x) { f.querySelector(".err").textContent = x.message; btn.disabled = false; }
+    };
+  }
+
   function customers() {
     const posts = rows.filter(p => p.active);
     $("view").innerHTML = `<div class="filters"><label>Mostrar<select id="who"><option value="today">Cumplen años hoy</option><option value="month">Cumplen años este mes</option><option value="promos">Aceptan promociones</option><option value="all">Todos</option></select></label>
-      <label>Buscar por nombre o celular<input id="q"></label></div>
+      <label>Buscar por celular<input id="q" type="tel" inputmode="numeric"></label></div>
       <label>Plantilla del mensaje<select id="tpl"><option value="">Saludo de cumpleaños</option>${posts.map((p, i) => `<option value="${i}">${esc(KINDS[p.kind])}: ${esc(p.title)}</option>`).join("")}</select></label>
       <label style="display:block;margin-top:14px">Mensaje<textarea id="msg"></textarea><small>Al pulsar «Enviar» se abre WhatsApp con este mensaje escrito. Solo puedes escribir a quienes aceptaron promociones.</small></label>
       <button class="btn" type="button" id="chain" style="margin-top:14px"></button>
@@ -192,22 +209,23 @@
     };
     let ready = [];
     const draw = () => {
-      const w = $("who").value, q = $("q").value.trim().toLowerCase(), qn = digits(q), mm = DB.now().date.slice(5, 7);
-      const L = people.filter(c => (w === "all" || (w === "promos" && c.promos) || (w === "month" && c.birth_date.slice(5, 7) === mm) || (w === "today" && DB.isBirthday(c.birth_date.slice(5)))) && (!q || (c.name || "").toLowerCase().includes(q) || (qn && c.phone.includes(qn))));
+      const w = $("who").value, q = digits($("q").value), mm = DB.now().date.slice(5, 7);
+      const L = people.filter(c => (w === "all" || (w === "promos" && c.promos) || (w === "month" && c.birth_date.slice(5, 7) === mm) || (w === "today" && DB.isBirthday(c.birth_date.slice(5)))) && c.phone.includes(q));
       ready = L.filter(c => c.promos);
       const msg = $("msg").value, sent = sentTo(msg);
       $("chain").textContent = `Enviar en cadena (${ready.length})`; $("chain").disabled = !ready.length || !msg.trim();
       $("count").textContent = `${L.length} de ${people.length} clientes${L.length > 200 ? " (se muestran 200; usa el buscador)" : ""}`;
-      $("people").innerHTML = L.slice(0, 200).map(c => `<div class="rowi noimg"><div><h3>${esc(c.name || "Sin nombre")}</h3><p>${esc(c.phone)} · nació el ${esc(dmy(c.birth_date))} · ${c.promos ? "acepta promociones" : "no acepta promociones"}</p></div>
-        <div class="acts"><button type="button" data-send="${esc(c.id)}" ${c.promos ? "" : "disabled"}>${sent[c.id] ? "Abierto ✓" : "Enviar WhatsApp"}</button><button type="button" class="del" data-drop="${esc(c.id)}">Eliminar</button></div></div>`).join("") || "<p>No hay clientes en este filtro.</p>";
+      $("people").innerHTML = L.slice(0, 200).map(c => `<div class="rowi noimg"><div><h3>${esc(c.phone)}</h3><p>Nació el ${esc(dmy(c.birth_date))} · ${c.promos ? "acepta promociones" : "no acepta promociones"}</p></div>
+        <div class="acts"><button type="button" data-send="${esc(c.id)}" ${c.promos ? "" : "disabled"}>${sent[c.id] ? "Abierto ✓" : "Enviar WhatsApp"}</button><button type="button" data-pin="${esc(c.id)}">Restablecer PIN</button><button type="button" class="del" data-drop="${esc(c.id)}">Eliminar</button></div></div>`).join("") || "<p>No hay clientes en este filtro.</p>";
     };
     $("tpl").onchange = () => { tpl(); draw(); }; $("who").onchange = $("q").oninput = $("msg").oninput = draw; tpl(); draw();
     $("chain").onclick = () => chain(ready, $("msg").value, $("who").selectedOptions[0].textContent + ($("q").value ? `, búsqueda ${$("q").value}` : ""));
     dlg.onclose = () => { if ($("chain")) draw(); };
     $("people").onclick = e => {
-      const s = e.target.closest("[data-send]"), d = e.target.closest("[data-drop]");
+      const s = e.target.closest("[data-send]"), d = e.target.closest("[data-drop]"), r = e.target.closest("[data-pin]");
+      if (r) resetPin(people.find(c => c.id === r.dataset.pin));
       if (s && openChat(people.find(c => c.id === s.dataset.send), $("msg").value)) s.textContent = "Abierto ✓";
-      if (d) { const c = people.find(x => x.id === d.dataset.drop); confirmDelete(`la cuenta de ${c.name || c.phone}`, () => A.remove("customers", c.id)); }
+      if (d) { const c = people.find(x => x.id === d.dataset.drop); confirmDelete(`la cuenta de ${c.phone}`, () => A.remove("customers", c.id)); }
     };
   }
 
